@@ -15,9 +15,9 @@ function validarWifi(entrada) {
   return { ok: true, alvo: o.alvo, ssid: o.ssid, pass };
 }
 
-function enviarWifi(ip, ssid, pass, { port = 80, timeoutMs = 4000 } = {}) {
+function enviarWifi(ip, ssid, pass, { port = 80, timeoutMs = 4000, token = '' } = {}) {
   return new Promise((resolve) => {
-    const corpo = new URLSearchParams({ ssid, pass }).toString();
+    const corpo = new URLSearchParams(token ? { ssid, pass, token } : { ssid, pass }).toString();   // token = K9_OTA_PASS da placa (firmware novo exige)
     let pronto = false;
     const fim = (r) => { if (!pronto) { pronto = true; resolve(r); } };
     const req = http.request({ host: ip, port, path: '/wifi', method: 'POST', timeout: timeoutMs,

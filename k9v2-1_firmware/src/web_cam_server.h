@@ -665,12 +665,27 @@ static void handleLogInfo() {
   server.send(200, "application/json", b);
 }
 
+// Acesso às rotas que mudam a configuração (/wifi, /log/clear). Pelo ponto de acesso de emergência (fieldMode) quem
+// chega já passou pela senha do AP; pela rede da casa é preciso mandar `token` igual ao K9_OTA_PASS (comparação em tempo constante).
+static bool k9Authorized() {
+  if (fieldMode) return true;
+  String t = server.arg("token");
+  const char* want = K9_OTA_PASS;
+  size_t n = strlen(want);
+  uint8_t diff = (t.length() != n);
+  for (size_t i = 0; i < n; i++) diff |= (uint8_t)(i < t.length() ? t[i] : 0) ^ (uint8_t)want[i];
+  if (diff) { server.send(401, "text/plain", "unauthorized"); return false; }
+  return true;
+}
+
 static void handleLogClear() {
+  if (!k9Authorized()) return;
   k9LogClear();
   server.send(200, "text/plain", "cleared");
 }
 
 static void handleWifiConfig() {
+  if (!k9Authorized()) return;
   if (server.method() != HTTP_POST) {
     server.send(405, "text/plain", "POST only");
     return;

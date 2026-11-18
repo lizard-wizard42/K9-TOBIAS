@@ -31,6 +31,8 @@ try {
 
 const PORT = Number(process.env.PORT) || 3080;
 const HOST = process.env.HOST || '0.0.0.0';
+// Token das placas (= K9_OTA_PASS do secrets.h). Firmware novo exige nas rotas /wifi e /log/clear; firmware antigo ignora.
+const BOARD_TOKEN = process.env.K9_BOARD_TOKEN || '';
 const K9_UDP_PORT = 4210;
 const DEVICE_CODE = /^[A-Za-z0-9_-]+$/.test(process.env.DEVICE_CODE || '') ? process.env.DEVICE_CODE : 'K9V21';
 const CAM_DEVICE_CODE = 'K9CAM';          // ESP32-CAM: camera + flashlight only
@@ -636,7 +638,7 @@ app.post('/api/wifi', requireToken, async (req, res) => {
   if (!net.isIPv4(ip || '')) return res.status(503).json({ ok: false, error: 'placa_offline' });
   if (Date.now() - ultimoWifiMs < 5000) return res.status(429).json({ ok: false, error: 'aguarde' });
   ultimoWifiMs = Date.now();
-  const r = await enviarWifi(ip, v.ssid, v.pass);
+  const r = await enviarWifi(ip, v.ssid, v.pass, { token: BOARD_TOKEN });
   console.log(`[wifi] ${v.alvo}: ${r.ok ? 'rede nova enviada (a placa reinicia)' : 'falhou (' + r.erro + ')'}`);
   res.status(r.ok ? 200 : 502).json(r.ok ? { ok: true } : { ok: false, error: r.erro });
 });
@@ -731,7 +733,7 @@ function proxyRobot(req, res, robotPath, method = 'GET') {
 }
 app.get('/api/log', requireToken, (req, res) => proxyRobot(req, res, req.query.full ? '/log?full=1' : '/log'));
 app.get('/api/log/info', requireToken, (req, res) => proxyRobot(req, res, '/log/info'));
-app.post('/api/log/clear', requireToken, (req, res) => proxyRobot(req, res, '/log/clear'));
+app.post('/api/log/clear', requireToken, (req, res) => proxyRobot(req, res, '/log/clear' + (BOARD_TOKEN ? '?token=' + encodeURIComponent(BOARD_TOKEN) : '')));
 
 function shutdown() {
   cameraRelay.close();
