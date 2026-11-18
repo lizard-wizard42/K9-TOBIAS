@@ -42,3 +42,15 @@ test('enviarWifi: placa fora do ar e erro HTTP viram falha, sem vazar a senha', 
   const bad = await enviarWifi('127.0.0.1', 'Rede', 'segredo123', { port: srv.address().port });
   srv.close(); assert.equal(bad.ok, false);
 });
+
+test('enviarWifi manda o token da placa quando informado, e só então', async () => {
+  const corpos = [];
+  const srv = http.createServer((req, res) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => { corpos.push(new URLSearchParams(b)); res.end('Saved'); }); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const porta = srv.address().port;
+  await enviarWifi('127.0.0.1', 'Rede', '12345678', { port: porta, token: 'abc123' });
+  await enviarWifi('127.0.0.1', 'Rede', '12345678', { port: porta });
+  srv.close();
+  assert.equal(corpos[0].get('token'), 'abc123');
+  assert.equal(corpos[1].has('token'), false);
+});
