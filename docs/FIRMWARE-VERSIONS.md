@@ -30,7 +30,7 @@ As recuperações de sensor e de Wi-Fi foram compiladas e revisadas, mas não pr
 
 ## Pernas 1.8.0 (23/12/2026)
 
-Publicada no código; a gravação na placa ainda não foi feita. Compilada para o ESP32 DevKit, com testes nativos da lógica de rede, de confirmação e de movimento. A marcha principal não mudou.
+Gravada na placa das pernas por OTA em 23/12/2026: a placa reiniciou, voltou à rede e confirmou o firmware novo (`imageConfirmed: true`, `wifiDrops: 0`). A caminhada com esta versão ainda não foi testada. Compilada para o ESP32 DevKit, com testes nativos da lógica de rede, de confirmação e de movimento. A marcha principal não mudou.
 
 - **Wi-Fi volta sozinho:** nova tentativa a cada 30 s. Depois de 3 min sem rede, a placa abre a rede de emergência. Se ninguém a usar por 2 min, procura a rede da casa por 20 s e volta a abrir a emergência se não achar. Nada disso reinicia a placa, e a procura espera o robô parar.
 - **Volta automática:** o firmware novo só é confirmado após 30 s seguidos de rede. Sem isso em 3 min, a placa volta à versão anterior.

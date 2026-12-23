@@ -12,7 +12,10 @@
   const matches = (a, b) => Array.isArray(a) && a.length === 5 &&
     a.every((v, i) => Number.isFinite(v) && Math.abs(v - b[i]) < .005);
 
-  function createController(hub, render, timers = { setTimeout, clearTimeout }) {
+  // Browsers reject setTimeout/clearTimeout called as methods of another object ("Illegal invocation").
+  const BROWSER_TIMERS = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) };
+
+  function createController(hub, render, timers = BROWSER_TIMERS) {
     let telemetry = {}, pending = null, timer = null, serial = 0;
     let message = 'Aguardando conexão com as pernas.';
     const ready = () => !!(hub.socket.connected && telemetry.online && telemetry.controlsVersion >= 2);

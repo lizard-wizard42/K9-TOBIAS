@@ -31,6 +31,8 @@ Code in `k9_vivo/android/` (Kotlin, no AndroidX). The app is a **full-screen Web
 - **Works over Wi-Fi, no USB:** the app opens `http://<PC IP>:3080` and Vivo goes through the hub's `/vivo` path (the gateway stays on 127.0.0.1:3090 only). The first time, the app asks for the PC's IP; if the panel does not open, "Try again" and "Change PC address" appear. Phone and PC on the same network.
 - **Security:** the WebView only browses `<PC IP>:3080`, and the app only accepts a local-network IP (192.168.x, 10.x, 172.16-31.x) or localhost; no file access. The hub accepts the `/vivo` WebSocket only without an Origin (the app) or from the hub's own origins. Anyone on your Wi-Fi reaches the hub (and Vivo, which starts disarmed): use a trusted network.
 
+**Ready-made APK:** download it from [Releases](https://github.com/lizard-wizard42/K9-TOBIAS/releases/latest) and open it on the phone (Android 8 or newer; Android asks you to allow installing from that source). To build it yourself instead:
+
 ```bash
 # build (JDK 17 and the SDK live in ~/Android, outside the repository)
 cd k9_vivo/android
