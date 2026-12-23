@@ -28,5 +28,17 @@ Gravada por OTA só na ESP32-CAM; as pernas não foram alteradas. Reinício, `/s
 
 As recuperações de sensor e de Wi-Fi foram compiladas e revisadas, mas não provocadas na placa.
 
+## Pernas 1.8.0 (23/12/2026)
+
+Publicada no código; a gravação na placa ainda não foi feita. Compilada para o ESP32 DevKit, com testes nativos da lógica de rede, de confirmação e de movimento. A marcha principal não mudou.
+
+- **Wi-Fi volta sozinho:** nova tentativa a cada 30 s. Depois de 3 min sem rede, a placa abre a rede de emergência. Se ninguém a usar por 2 min, procura a rede da casa por 20 s e volta a abrir a emergência se não achar. Nada disso reinicia a placa, e a procura espera o robô parar.
+- **Volta automática:** o firmware novo só é confirmado após 30 s seguidos de rede. Sem isso em 3 min, a placa volta à versão anterior.
+- **Retorno suave:** voltar ao centro, alinhar e testar servos viraram um deslize com velocidade limitada.
+- **Log:** `/log` responde 503 enquanto o robô anda e não atrasa mais o PARAR.
+- **Telemetria:** `boot`, `wifiDrops` e `imageConfirmed`, exibidos no quadro **Seu robô**.
+
+A volta automática e a recuperação do Wi-Fi não foram provocadas na placa das pernas.
+
 ## Acesso físico indisponível
 Em 02/11/2026, o usuário informou que não consegue mais conectar a placa por cabo. Esse impedimento deve ser considerado em futuras atualizações OTA: preservar a configuração de rede, partições e mecanismo OTA existentes; compilar e validar antes do envio, e confirmar versão e comunicação após reinício. A versão 1.7.0 foi instalada sem alterações nesses componentes. A primeira tentativa via nome não concluiu; a tentativa pelo IP direto retornou sucesso e versão confirmada. Nenhum novo OTA foi feito após o aviso do usuário.

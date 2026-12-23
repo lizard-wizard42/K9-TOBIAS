@@ -44,7 +44,7 @@ test('lookup casa frases com número/nome por modelo, e o modelo mais específic
   I.setLang('es');
   assert.equal(I.lookup('Enviado: Sentar'), 'Enviado: Sentarse');
   assert.equal(I.lookup('Conectando ao IP 192.168.0.5…'), 'Conectando a la IP 192.168.0.5…');
-  assert.equal(I.lookup('Variação 3 ativa: Asfalto / Calçada.'), 'Variación 3 activa: Asfalto / Acera.');
+  assert.equal(I.lookup('Marcha ativa: Calçada.'), 'Marcha activa: Acera.');
   assert.equal(I.lookup('texto desconhecido'), null);
   I.setLang('pt');
 });
@@ -54,14 +54,13 @@ test('idioma inválido volta para o português', () => { assert.equal(I.setLang(
 test('todo texto fixo do index.html está no dicionário', () => {
   const html = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, '').replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<kbd[\s\S]*?<\/kbd>/g, '');
   const exato = new Set(rows.map((r) => r[0].replace(/\s+/g, ' ').trim()));
-  const ignorar = new Set(['K9', '-MK5', 'K9 OFF', 'CAM OFF', 'HUB', '— ms', '— dBm', 'F +0.00 T +0.00', '8 Hz', 'MK3', 'K9 · MK5', 'F +0.00 | T +0.00', '×', '60%', '-', '192.168.0.x', 'Lizard_Wizard // Creative Lab', 'K9-MK5 · est. 2026', '01', '02', '03', 'CÂMERA K9']);
+  const ignorar = new Set(['K9', '-MK5', 'HUB', '8 Hz', 'K9 · MK5', 'F +0.00 | T +0.00', '×', '60%', '-', '192.168.0.x', 'Lizard_Wizard // Creative Lab', 'K9-MK5 · est. 2026', '01', '02', '03', 'CÂMERA K9']);
   I.setLang('pt');
   const faltando = new Set();
   const textos = [...html.matchAll(/>([^<>]+)</g)].map((m) => m[1].replace(/&[a-z]+;/g, ' ').replace(/\s+/g, ' ').trim());
   const attrs = [...html.matchAll(/\s(?:aria-label|title|placeholder|alt)="([^"]+)"/g)].map((m) => m[1].trim());
   for (const x of [...textos, ...attrs]) {
     if (!x || !/[A-Za-zÀ-ÿ]/.test(x) || ignorar.has(x) || exato.has(x) || I.lookup(x) !== null) continue;
-    if (/^\d+: /.test(x)) continue;                                    // dicas 1..10 das marchas: montadas por marcha-variacoes.js com t()
     if (/^[\d.,\s%°µ|+\-·/]+$/.test(x)) continue;
     faltando.add(x);
   }

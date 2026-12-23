@@ -31,7 +31,7 @@
         message = `${id} ativo`;
       } else if (!pending) {
         message = active() ? `${active().id} ativo`
-          : 'MK3';
+          : 'Marcha normal.';
       }
       draw();
     }

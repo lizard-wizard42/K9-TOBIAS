@@ -177,7 +177,7 @@ function sanitizeTelemetry(d) {
   const out = {};
   out.firmwareVersion = typeof d.firmwareVersion === "string" ? d.firmwareVersion.slice(0, 32) : null;
   if (typeof d.ssid === 'string') out.ssid = d.ssid.slice(0, 40);
-  for (const k of ['rssi', 'uptime', 'fwd', 'turn', 'gait', 'controlsVersion']) {
+  for (const k of ['rssi', 'uptime', 'fwd', 'turn', 'gait', 'controlsVersion', 'wifiDrops']) {
     if (Number.isFinite(d[k])) out[k] = d[k];
   }
   if (Number.isFinite(d.flash)) out.flash = Math.round(clamp(d.flash, 0, 100));
@@ -187,6 +187,8 @@ function sanitizeTelemetry(d) {
   if (Number.isInteger(d.activity) && d.activity >= -1 && d.activity <= 25) out.activity = d.activity;
   if (Number.isFinite(d.activityTime) && d.activityTime >= 0) out.activityTime = d.activityTime;
   if (typeof d.hold === 'boolean') out.hold = d.hold;
+  if (typeof d.boot === 'string') out.boot = d.boot.slice(0, 40);        // pernas 1.8.0+: motivo do último início
+  if (typeof d.imageConfirmed === 'boolean') out.imageConfirmed = d.imageConfirmed;
   if (typeof d.soundMusic === 'string' && (d.soundMusic === '' || /^sound_(pulse|march|arcade|cosmos|alarm)$/.test(d.soundMusic))) out.soundMusic = d.soundMusic;
   if (Number.isInteger(d.soundVolume) && d.soundVolume >= 0 && d.soundVolume <= 100 && d.soundVolume % 5 === 0) out.soundVolume = d.soundVolume;
   for (const k of ['soundMuted', 'soundAutomatic']) if (typeof d[k] === 'boolean') out[k] = d[k];

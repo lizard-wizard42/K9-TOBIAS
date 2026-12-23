@@ -2,7 +2,7 @@
 
 Software for Tobias (K9 MK5), a DIY, four-servo robot dog: two ESP32 firmwares, a Wi-Fi control panel, and optional voice control.
 
-**Hardware status:** the latest MK5 revision has been printed, assembled and tested, as confirmed by the project owner on 3 November 2026. The public legs source is **1.7.0-public.1**; the camera source is **1.0.14**. The assembled robot was tested with the private 1.7.0 legs build. The public audio-only variation has compile/native-test validation; it has not been flashed during publication.
+**Hardware status:** the latest MK5 revision has been printed, assembled and tested, as confirmed by the project owner on 3 November 2026. The public legs source is **1.8.0**; the camera source is **1.0.15**. The assembled robot was tested with the private 1.7.0 legs build. Legs 1.8.0 has compile/native-test validation; it had not been flashed at the time of publication.
 
 ## Giving Tobias a little more life
 
@@ -36,8 +36,8 @@ Credit for the original K9V2.1 design and the firmware/gait portions adapted fro
 
 | Board | Job | Firmware | Hardware |
 | --- | --- | --- | --- |
-| ESP32 DevKit | Four MG90S servos, speaker, movement, poses and emotions | `1.7.0-public.1` | FL GPIO14 · FR GPIO15 · RL GPIO13 · RR GPIO2 · speaker control GPIO25 |
-| AI-Thinker ESP32-CAM | Camera, flashlight and strobe | `1.0.14` | On-board LED GPIO4; no servos on this board |
+| ESP32 DevKit | Four MG90S servos, speaker, movement, poses and emotions | `1.8.0` | FL GPIO14 · FR GPIO15 · RL GPIO13 · RR GPIO2 · speaker control GPIO25 |
+| AI-Thinker ESP32-CAM | Camera, flashlight and strobe | `1.0.15` | On-board LED GPIO4; no servos on this board |
 
 Both boards and the hub use the same 2.4 GHz Wi-Fi network. The hub discovers the boards over the local network. The interface supports Portuguese, English, Spanish, French, German and Chinese.
 

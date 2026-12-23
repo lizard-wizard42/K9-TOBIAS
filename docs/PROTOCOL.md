@@ -24,7 +24,7 @@ In the experimental firmware the `Q`/`O` values are stored in the camera's NVS; 
 | :--- | :--- |
 | `GET /status` | telemetry JSON |
 | `GET /cmd?c=<cmd>[&f=..&t=..&leg=..&d=..&v=..]` | same commands as UDP (`c=drive`, `c=trim`, `c=level&v=0..100`, `c=strobe&v=hz`, `c=camq&v=n`, `c=flash`, ...) |
-| `GET /log` | last 64 KB of the log stored in flash (`?full=1` = everything) |
+| `GET /log` | last 64 KB of the log stored in flash (`?full=1` = everything). The legs answer `503` while the robot is walking |
 | `GET /log/info` | log size, flash usage, free memory |
 | `GET /log/clear` | erases the log |
 | `POST /wifi` (`ssid`, `pass`) | changes the Wi‑Fi network and reboots (used by the panel's **Settings › Boards' Wi‑Fi network** through the hub) |
@@ -34,7 +34,7 @@ No authentication (local network).
 
 ### Telemetry (JSON)
 
-`device` (`K9V21` legs · `K9CAM` camera), `ip`, `ssid`, `rssi`, `uptime` (s), `fwd`, `turn`, `gait`, `hold`, `flash` (0–100), `strobe` (Hz), `cam` (mode 0–2), `opt` (`[brightness, mirror, flip, night, fps]`), `trim` (µs ×4), `us` (µs ×4), `deg` (degrees ×4).
+`device` (`K9V21` legs · `K9CAM` camera), `ip`, `ssid`, `rssi`, `uptime` (s), `fwd`, `turn`, `gait`, `hold`, `flash` (0–100), `strobe` (Hz), `cam` (mode 0–2), `opt` (`[brightness, mirror, flip, night, fps]`), `trim` (µs ×4), `us` (µs ×4), `deg` (degrees ×4). Legs 1.8.0 and later also send `boot` (reason for the last start), `wifiDrops` (network losses since start) and `imageConfirmed` (`false` while a new firmware is on trial).
 
 ## Hub (port 3080)
 
