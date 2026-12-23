@@ -48,3 +48,19 @@ test('rejection and timeout do not claim success or automatically retry', () => 
   assert.equal(s.events.length, 2); assert.equal(s.state().pending, null);
   s.events[1][2]({ ok: true }); assert.match(s.state().message, /não confirmou/);
 });
+test('default timers work in a browser, where setTimeout refuses to be called as a method', () => {
+  const original = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
+  const strict = name => function () {
+    'use strict';
+    if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation');
+    return name === 'setTimeout' ? 1 : undefined;
+  };
+  globalThis.setTimeout = strict('setTimeout'); globalThis.clearTimeout = strict('clearTimeout');
+  try {
+    let state; const handlers = {};
+    const ctl = createController({ socket: { connected: true, on: (k, cb) => handlers[k] = cb, emit() {} }, stopAll() {} }, s => state = s);
+    ctl.receive({ online: true, controlsVersion: 2, gait: 5, gaitParams: [1.25, 51, .66, -6, 1] });
+    assert.equal(ctl.select('I'), true); assert.equal(state.pending, 'I');
+    handlers.disconnect(); assert.equal(state.ready, false); assert.equal(state.pending, null);
+  } finally { Object.assign(globalThis, original); }
+});

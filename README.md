@@ -2,7 +2,7 @@
 
 Software for Tobias (K9 MK5), a DIY, four-servo robot dog: two ESP32 firmwares, a Wi-Fi control panel, and optional voice control.
 
-**Hardware status:** the latest MK5 revision has been printed, assembled and tested, as confirmed by the project owner on 3 November 2026. The public legs source is **1.8.0**; the camera source is **1.0.15**. The assembled robot was tested with the private 1.7.0 legs build. Legs 1.8.0 has compile/native-test validation; it had not been flashed at the time of publication.
+**Hardware status:** the latest MK5 revision has been printed, assembled and tested, as confirmed by the project owner on 3 November 2026. The public legs source is **1.8.0**; the camera source is **1.0.15**. The assembled robot was walk-tested with the private 1.7.0 legs build. Legs 1.8.0 was installed over Wi-Fi on 23 December 2026 and confirmed itself after restart; walking with it has not been tested yet.
 
 ## Giving Tobias a little more life
 
@@ -25,6 +25,7 @@ Credit for the original K9V2.1 design and the firmware/gait portions adapted fro
 | Legs firmware — ESP32 DevKit | [Board guide](k9v2-1_firmware/boards/esp32dev.md) · PlatformIO target `esp32dev` |
 | Camera firmware — AI-Thinker ESP32-CAM | [Board guide](k9v2-1_firmware/boards/esp32cam.md) · PlatformIO target `esp32cam` |
 | Web control panel and local hub | [k9_control_hub/](k9_control_hub/) |
+| **Android app, ready to install** | [Download the APK](https://github.com/lizard-wizard42/K9-TOBIAS/releases/latest) · needs the hub running on the same Wi-Fi; it asks for the hub's IP on first launch |
 | Optional voice/AI control and Android app | [k9_vivo/](k9_vivo/) |
 | Printable parts, 3MF projects and model terms | [Tobias MK5 on MakerWorld](https://makerworld.com/pt/models/3541274-tobias-mk5-esp32-walking-robot-camera) — 25 STLs and six-plate Bambu A1 profile. See [hardware and printing](docs/PRINTING.md) |
 | Wiring and bill of materials | [Hardware notes](docs/hardware/README.md) · [BOM](docs/hardware/BILL-OF-MATERIALS.md) |
