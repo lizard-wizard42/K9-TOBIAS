@@ -29,10 +29,10 @@ test('terrain variations 1 to 5: 1 is the approved baseline, 4 is slippery floor
   const v1 = VARIACOES.find(v => v.id === '1');
   assert.deepEqual(Array.from(v1.values), [1.25, 51, .66, -6, 1.00]);
   assert.equal(v1.rear, 0.06);
-  assert.match(v1.nome, /Firme/);
+  assert.match(v1.nome, /firme/);
 
   const v4 = VARIACOES.find(v => v.id === '4');
-  assert.match(v4.nome, /Liso/);
+  assert.match(v4.nome, /liso/);
   assert.equal(v4.values[1], 44);
   assert.equal(v4.values[2], 0.70);
   assert.equal(v4.values[3], -7);
@@ -58,7 +58,7 @@ test('selection stops existing activity, emits 10-element packet, and waits for 
   s.receive({ gait: 7, gaitParams: VARIACOES[0].values, rearDuty: VARIACOES[0].rear, phase: VARIACOES[0].phase });
   assert.equal(s.state().active, '1');
   assert.equal(s.state().pending, null);
-  assert.match(s.state().message, /Variação 1 ativa/);
+  assert.match(s.state().message, /Marcha ativa: Piso firme/);
 });
 
 test('match correctly detects each variation from telemetry', () => {

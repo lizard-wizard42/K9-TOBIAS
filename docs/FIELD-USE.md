@@ -31,7 +31,7 @@ Mark what was **verified** (tested on the robot or in the code) and what is an *
 **To use:** switch on only the legs, wait ~20 s, join `Minirobo-K9` (QR 1), open the control page (QR 2). The robot stops by itself after 1 s without a command (releasing the joystick, locking the screen, closing the tab).
 
 **Limits** (read from the code):
-- Once in field mode, the board **does not try the home network again**: to go back, reboot with the home network available.
+- Legs firmware 1.8.0 and later: if the board opened field mode by itself and no phone uses it for 2 minutes, it looks for the home network for 20 s and reopens field mode if it does not find it. While a phone is connected it stays open. Before 1.8.0 the board had to be rebooted to go back. *Assumption: not provoked on the robot.*
 - The PC is left out of the network (only 2 slots: phone + a spare). The hub's panel, NPC mode and the camera do not work in this mode.
 
 **Test at home before leaving (done once):** switch off the router, or flash a network that does not exist with `curl -X POST http://<ip>/wifi -d ssid=test -d pass=<8+ characters>` (the board reboots and, not finding the network, becomes an access point). Check joystick, Stop, the 5 gaits, the robot stopping by itself 1 s after closing the page, and the range (walk away about 10 m). Note whether it reboots while walking. To return to the home network, flash the right network again at `http://192.168.4.1/wifi` (POST `ssid` and `pass`) or from the panel.

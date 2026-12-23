@@ -1,0 +1,164 @@
+/* Organização da tela do painel. Carregado por último: vale sobre as regras de layout do index.html e do experience.css.
+   Ordem de importância: PARAR (sempre fixo) > câmera > movimento > poses > saúde do robô. */
+
+/* Fontes servidas pelo próprio hub: o painel funciona igual sem internet. Licenças OFL em assets/fonts. */
+@font-face { font-family:"Archivo Black"; src:url(/assets/fonts/archivo-black.woff2) format("woff2"); font-weight:400; font-display:swap; }
+@font-face { font-family:Inter; src:url(/assets/fonts/inter.woff2) format("woff2"); font-weight:400 800; font-display:swap; }
+@font-face { font-family:"JetBrains Mono"; src:url(/assets/fonts/jetbrains-mono.woff2) format("woff2"); font-weight:500 800; font-display:swap; }
+
+:root { --stop-h:60px; --stop-space:calc(var(--stop-h) + 28px + env(safe-area-inset-bottom)); }
+body { padding-bottom:var(--stop-space); }
+
+/* ---------- PARAR: fixo em qualquer rolagem e dentro das janelas ---------- */
+.stop-dock { position:fixed; z-index:50; left:0; right:0; bottom:0; display:flex; justify-content:center; pointer-events:none;
+  padding:10px 12px calc(10px + env(safe-area-inset-bottom)); background:linear-gradient(to top, var(--bgp) 62%, transparent); }
+.stop-btn { pointer-events:auto; display:flex; align-items:center; justify-content:center; gap:12px; width:100%; max-width:640px; height:var(--stop-h); padding:0 20px;
+  border:3px solid var(--on-fill); border-radius:4px; background:var(--coral); color:var(--on-fill); box-shadow:3px 3px 0 var(--sh);
+  font:400 1.35rem var(--font-display); letter-spacing:.06em; text-transform:uppercase; cursor:pointer; touch-action:none; user-select:none; -webkit-user-select:none; }
+.stop-btn svg { width:26px; height:26px; flex:none; }
+.stop-btn:hover { background:#ff7359; }
+.stop-btn:active { transform:translate(2px,2px); box-shadow:none; background:var(--coral-deep); color:#fff; }
+.stop-btn:focus-visible { outline:3px solid var(--tx); outline-offset:3px; }
+dialog[open]:has(> .stop-dock) { margin-top:16px; max-height:calc(100dvh - var(--stop-space) - 24px) !important; }
+
+/* ---------- cabeçalho ---------- */
+.topbar { align-items:center; padding:12px 0; }
+.topbar .experience-nav { margin:0; flex-wrap:nowrap; }
+.top-right .device-chip { font-size:.78rem; letter-spacing:.02em; min-height:36px; padding:5px 10px; text-transform:none; }
+.brand small { font-size:.7rem; letter-spacing:.08em; }
+.lang-pick select { font-size:.9rem; border-radius:2px; }
+
+/* ---------- textos legíveis ---------- */
+.hint { font-size:.8rem; letter-spacing:0; text-transform:none; line-height:1.4; }
+.pose-note, .conn-help { font-size:.85rem; }
+.panel-head .meta, .camera-heading .meta { font-size:.72rem; letter-spacing:.06em; }
+
+/* ---------- câmera e luzes ---------- */
+.hud-item[hidden] { display:none; }
+.cam-hud { font-size:.72rem; letter-spacing:.02em; text-transform:none; }
+.cam-toolbar.camera-tools { display:grid; grid-template-columns:44px minmax(0,1fr) 44px minmax(0,1fr); grid-template-rows:auto auto; gap:0 10px; align-items:center; margin-top:14px; padding:0; }
+.cam-toolbar .cam-ic { grid-row:1 / 3; width:44px; height:44px; border-radius:4px; }
+.cam-toolbar #flashBtn { grid-column:1; } .cam-toolbar #strobeBtn { grid-column:3; }
+.cam-cap { grid-row:1; grid-column:2; display:flex; justify-content:space-between; gap:6px; font-size:.82rem; line-height:1.2; color:var(--muted); white-space:nowrap; }
+.cam-cap b { color:var(--tx); }
+.cam-cap-strobe { grid-column:4; }
+.cam-toolbar .cam-range { grid-row:2; min-height:36px; height:36px; }
+.cam-toolbar #flashSlider { grid-column:2; } .cam-toolbar #strobeSlider { grid-column:4; }
+.sound-cap { font-size:.88rem; font-weight:700; }
+
+/* ---------- movimento ---------- */
+.drive-opts > summary { font:700 .92rem var(--font-ui); letter-spacing:0; text-transform:none; gap:10px; }
+.drive-opts > summary .speed-now { margin-left:auto; display:inline-flex; align-items:center; font-family:var(--font-data); }
+.drive-mode { width:44px; height:44px; }
+.gait-badge { margin-top:12px; padding:10px 14px; font-size:.88rem; letter-spacing:.02em; text-transform:none; }
+.gait-badge strong { font-size:1.05rem; color:var(--tx); text-align:right; }
+.gait-var-row { grid-template-columns:repeat(6, minmax(0,1fr)); }
+.gait-var-btn { aspect-ratio:auto; grid-column:span 2; min-height:48px; padding:4px 6px; font:700 .86rem/1.15 var(--font-ui); border-radius:4px; overflow-wrap:anywhere; }
+.gait-var-btn:nth-child(n+4) { grid-column:span 3; }
+.gait-var-status { font-size:.8rem; text-align:left; opacity:1; }
+.gait-tests { margin-top:6px; }
+.gait-tests > summary { cursor:pointer; min-height:44px; display:flex; align-items:center; font-size:.86rem; font-weight:700; color:var(--muted); }
+.gait-tests > summary::before { content:'+'; width:1.1em; font-weight:800; } .gait-tests[open] > summary::before { content:'−'; }
+
+/* ---------- poses ---------- */
+.a-poses { container-type:inline-size; }
+.pose-tabs { display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); gap:6px; }
+.pose-tab { grid-column:span 2; min-height:44px; font:700 .84rem var(--font-ui); letter-spacing:0; text-transform:none; border-radius:4px; }
+.pose-tab:nth-child(n+4) { grid-column:span 3; }
+@container (min-width:430px) { .pose-tabs { grid-template-columns:repeat(5, auto); } .pose-tab, .pose-tab:nth-child(n+4) { grid-column:auto; } }
+.a-poses .btn-pose { font:700 .82rem/1.15 var(--font-ui) !important; letter-spacing:0 !important; text-transform:none; min-height:88px !important; }
+.a-poses .npc-wrap .npc-btn { min-height:88px !important; }
+.a-poses .voz-mini { min-height:40px; font-size:.84rem; letter-spacing:0; text-transform:none; }
+.activity-bar .btn, .experience-tools .btn { min-height:44px; font-size:.88rem; }
+body[data-experience=control] .a-poses .poses { max-height:none; overflow:visible; }
+
+/* ---------- seu robô ---------- */
+.main .a-health { grid-area:health; margin:0; }
+.robot-summary .label { margin:0 0 12px; }
+.robot-summary dl { font:.9rem var(--font-ui); grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:4px 28px; }
+.robot-summary dl > div { min-height:32px; border-bottom:1px solid var(--line); }
+.main { grid-template-areas:"cam" "drive" "poses" "health"; }
+
+/* ---------- tablet ---------- */
+@media (min-width:600px) and (max-width:979px) and (min-height:541px) {
+  .main { grid-template-areas:"cam cam" "drive poses" "health health"; }
+  .topbar { flex-wrap:wrap; }
+  .topbar .brand { flex:1; padding:0; } .topbar .top-right { width:auto; } .brand h1 { font-size:1.5rem; }
+  .brand small { font-size:.62rem; letter-spacing:.02em; white-space:nowrap; } .brand-mark { width:44px; height:44px; }
+  .topbar .experience-nav { order:3; width:100%; } .topbar .experience-nav .btn { flex:1; }
+  .main .cam-frame { width:min(100%, calc(48dvh * .75)); }
+}
+
+/* ---------- PC: a câmera ocupa toda a altura livre e as laterais dividem o resto ---------- */
+@media (min-width:980px) and (min-height:541px) {
+  .main { --cam-h:clamp(300px, calc(100dvh - 400px), 900px); max-width:1600px;
+    grid-template-columns:minmax(290px,1fr) calc(var(--cam-h) * .75 + 44px) minmax(330px,1.25fr);
+    grid-template-areas:"drive cam poses" "health health health"; }
+  body[data-experience=control] main { grid-template-columns:minmax(290px,1fr) calc(var(--cam-h) * .75 + 44px) minmax(330px,1.25fr); }
+  body[data-experience=control] .a-cam .cam-frame { width:calc(var(--cam-h) * .75); max-width:100%; max-height:none; }
+  .topbar, .conn-help { max-width:1600px; }
+  .brand h1 { font-size:2.2rem; } .brand-mark { width:48px; height:48px; }
+  .a-poses { border-bottom:2px solid var(--bd); }
+}
+@media (min-width:980px) and (max-width:1249px) { .topbar { flex-wrap:wrap; } .topbar .experience-nav { order:3; width:100%; } }
+
+/* ---------- celular em retrato: câmera menor para o joystick caber na mesma tela ---------- */
+@media (max-width:599px) and (orientation:portrait) {
+  :root { --stop-h:56px; --stop-space:calc(var(--stop-h) + 20px + env(safe-area-inset-bottom)); }
+  body { padding-bottom:var(--stop-space); }
+  .stop-dock { padding-top:6px; }
+  .ticker, .brand small { display:none !important; }
+  .topbar { display:flex; flex-wrap:wrap !important; align-items:center; gap:8px 6px; padding:8px 0; margin-bottom:8px; }
+  .topbar .top-right { display:contents; }
+  .topbar .brand { flex:1 1 0; width:auto; min-height:44px; padding:0; }
+  .brand h1 { font-size:1.5rem; line-height:1.1; } .topbar .brand-mark { width:40px; height:40px; }
+  .topbar .theme-toggle { order:1; } .topbar .settings-button { order:2; border:2px solid var(--bd); background:var(--card); color:var(--tx); box-shadow:var(--shadow-sm); }
+  .topbar .lang-pick { order:3; } .lang-pick select { max-width:none; width:92px; }
+  .topbar::after { content:""; order:3; width:100%; }
+  .topbar .device-chip { order:4; flex:1 1 0; justify-content:center; min-height:34px; font-size:.78rem; }
+  .topbar .experience-nav { order:5; width:100%; gap:6px; } .experience-nav .btn { min-height:44px; font-size:.86rem; }
+  .camera-heading { display:none; }
+  body[data-experience=control] .a-cam .cam-frame { width:min(100%, calc(37dvh * .75)); max-height:none; }
+  .cam-hud { font-size:.7rem; }
+  .a-drive .panel-head { display:none; }
+  .joy { --joy:clamp(140px, 42vw, 180px); }
+  .robot-summary dl { grid-template-columns:minmax(0,1fr); }
+}
+
+/* ---------- celular deitado: [movimento] [câmera] [poses], PARAR no alto à direita ---------- */
+@media (orientation:landscape) and (max-height:540px) {
+  :root { --stop-h:44px; --stop-space:6px; --side:calc((100vw - 36px - var(--cam-w)) / 2); --cam-w:min(calc((100dvh - 12px) * .75), 40vw); }
+  body { --landscape-cam-width:var(--cam-w); padding:6px 10px; }
+  .stop-dock { left:auto; right:10px; top:6px; bottom:auto; width:var(--side); padding:0; background:none; }
+  .stop-btn { font-size:1.05rem; border-width:2px; }
+  dialog[open]:has(> .stop-dock) { margin:6px auto 6px 10px; width:calc(100vw - var(--side) - 30px) !important; max-height:calc(100dvh - 12px) !important; }
+  .topbar { height:92px; margin-bottom:6px; padding:0; align-items:start; grid-template-columns:var(--side) var(--cam-w) var(--side); gap:8px; }
+  .topbar .brand { display:none; }
+  .topbar .experience-nav { grid-area:1 / 1; flex-wrap:wrap; gap:5px; pointer-events:auto; }
+  .experience-nav .btn { flex:1 0 auto; min-height:40px; padding:0 8px; font-size:.8rem; white-space:nowrap; }
+  .topbar .top-right { grid-area:1 / 3; width:auto; margin-top:50px; flex-wrap:nowrap !important; gap:5px; justify-content:flex-start; }
+  .topbar .top-right .device-chip { flex:1 1 0; min-width:0; min-height:36px; padding:2px 5px; font-size:.7rem; line-height:1.05; white-space:normal; box-shadow:none; }
+  .topbar .lang-pick { display:none; }
+  .main { height:calc(100dvh - 110px); grid-template-columns:var(--side) var(--cam-w) var(--side); grid-template-areas:"drive cam poses"; gap:8px; }
+  body[data-experience=control] .a-cam .cam-frame { width:100%; height:100%; max-height:none; aspect-ratio:auto; }
+  .a-drive .panel-head { display:none; }
+  .a-drive .drive-row { min-height:0; }
+  .main .a-health { padding:10px 0 0; border:0; border-top:2px solid var(--bd); box-shadow:none; margin-top:10px; }
+  .robot-summary dl { grid-template-columns:minmax(0,1fr); font-size:.82rem; }
+  .a-poses { overflow-y:auto; display:block; }
+  .a-poses > .poses { overflow:visible; }
+  .pose-tab { min-height:40px; font-size:.78rem; padding:2px; }
+  .experience-tools .btn { padding:4px 5px; font-size:.78rem; }
+  .a-poses .btn-pose, .a-poses .npc-wrap .npc-btn { min-height:66px !important; font-size:.76rem !important; }
+  .camera-side-dock .cam-toolbar.camera-tools { display:grid; grid-template-columns:40px minmax(0,1fr) 40px minmax(0,1fr); gap:0 6px; }
+  .camera-side-dock .cam-cap { font-size:.72rem; }
+  .camera-side-dock .cam-hud { font-size:.72rem; }
+  /* Personalidade: sem câmera fixa por cima das poses; a página rola */
+  body[data-experience=personality] .main { height:auto; grid-template-columns:minmax(0,1fr); }
+  body[data-experience=personality] .a-cam { display:none; }
+  body[data-experience=personality] .topbar { grid-template-columns:var(--side) var(--cam-w) var(--side); }
+}
+
+/* ---------- visão Personalidade ---------- */
+body[data-experience=personality] .main { grid-template-areas:"poses" "cam" "health"; }
+body[data-experience=personality] .a-cam { max-height:none; }

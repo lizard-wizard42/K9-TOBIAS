@@ -7,6 +7,7 @@
 #include <math.h>
 #include <stdarg.h>
 #include "gait_core.h"   // the gait/animation MATH, shared verbatim with sim/
+#include "motion_net_logic.h"
 
 #ifdef BOARD_ESP32CAM
 #ifdef K9_CAM_ONLY
@@ -501,6 +502,16 @@ static void setupServos() {
   }
 }
 static void standPose() { for (int i = 0; i < NSERVO; i++) { legDeg[i] = 0.0f; writeLeg(i, 0.0f); } }   // legDeg too: the next animation starts from here, not from a stale angle
+// Centre without the jump: all legs together at the same total speed as an animation (four servos snapping at once pull
+// enough current to brown the board out). `active` keeps one leg at an angle for the manual servo test. True = arrived.
+#define CENTER_BUDGET_DEG_S 150.0f
+static bool glideCenter(float dt, int active = -1, float activeDeg = 0.0f) {
+  float target[NSERVO] = { 0, 0, 0, 0 };
+  if (active >= 0 && active < NSERVO) target[active] = activeDeg;
+  const bool there = k9SlewLegs(legDeg, target, CENTER_BUDGET_DEG_S * dt);
+  for (int i = 0; i < NSERVO; i++) writeLeg(i, legDeg[i]);
+  return there;
+}
 static void commandStand() { driveFwd = 0; driveTurn = 0; turning = false; }
 
 // ----------------------------------------------------------------------------
@@ -639,7 +650,7 @@ void webOnDrive(float fwd, float turn) {
   if (!neutralLockChecked) {
     neutralLockChecked = true;
     esp_reset_reason_t rr = esp_reset_reason();
-    neutralLock = (rr == ESP_RST_BROWNOUT || rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT);
+    neutralLock = (rr == ESP_RST_BROWNOUT || rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT);
     if (neutralLock) logf("neutral lock armed (unexpected reset): ignoring drive until it is released\n");
   }
   if (neutralLock) {
@@ -679,8 +690,13 @@ void webOnAnim(int animCode) {
 void webOnCalibrate(bool hold) {
   testIdx = -1;
   holdCenter = hold;
-  commandStand();
-  standPose();
+  commandStand();             // loop() glides the legs to centre while holdCenter is set
+}
+// Before an over-the-air update loop() stops running, so finish the glide here (at most ~2.5 s, four legs from their limits).
+void webParkForUpdate() {
+  webOnCalibrate(true);
+  GA.anim = GC_ANIM_NONE;
+  for (int i = 0; i < 300 && !glideCenter(0.01f); i++) delay(10);
 }
 void webOnGait(int gaitIdx) {
   if (gaitIdx < 0 || gaitIdx >= GAIT_COUNT) return;
@@ -774,27 +790,26 @@ void webOnTestServo(int idx) {
   testIdx = idx;
   testT0 = millis();
 }
-static bool testServoTask() {
+static bool testServoTask(float dt) {
   if (testIdx < 0) return false;
   unsigned long e = millis() - testT0;
   int c = CAL.center_us[testIdx];
   if (manualTest) {
     // One-second bounded test, then neutral even if browser/network disappears.
-    if (e < 1000) writeLeg(testIdx, manualTestDeg[testIdx]);
-    else { writeServo(testIdx, c); testIdx = -1; manualTest = false; }
+    if (e < 1000) glideCenter(dt, testIdx, manualTestDeg[testIdx]);
+    else { testIdx = -1; manualTest = false; }      // holdCenter brings it back
     return true;
   }
   if (e < 250)      writeServo(testIdx, c - 300);
   else if (e < 500) writeServo(testIdx, c + 300);
-  else { writeServo(testIdx, c); testIdx = -1; }
+  else { writeServo(testIdx, c); legDeg[testIdx] = 0.0f; testIdx = -1; }
   return true;
 }
 void webOnNudgeTrim(int idx, int deltaUs) {
   if (idx < 0 || idx >= NSERVO) return;
   CAL.center_us[idx] = constrain(CAL.center_us[idx] + deltaUs, 1000, 2000);
   lastUs[idx] = -1;
-  holdCenter = true;
-  writeServo(idx, CAL.center_us[idx]);
+  holdCenter = true;          // loop() glides to the new centre
 }
 int webGetTrimUs(int idx) {
   if (idx < 0 || idx >= NSERVO) return 1500;
@@ -1471,10 +1486,10 @@ void loop() {
   }
 #endif
 
-  if (testServoTask()) { delay(8); return; }   // single-leg wiggle owns that servo
+  if (testServoTask(dt)) { delay(8); return; }   // single-leg wiggle owns that servo
 
   if (holdCenter) {
-    standPose();
+    glideCenter(dt);
     delay(8);
     return;
   }
@@ -1486,7 +1501,7 @@ void loop() {
     const bool stickLive = fabsf(driveFwd) > 0.25f || fabsf(driveTurn) > 0.25f;
     if (millis() < ALIGN_HOLD_MS && !stickLive) {
       if (PIN_EYES >= 0) digitalWrite(PIN_EYES, HIGH);
-      standPose();
+      glideCenter(dt);
       delay(8);
       return;
     }

@@ -1,4 +1,11 @@
-# Painel e personalidade — firmware 1.7.0
+# Painel e personalidade
+
+## Organização da tela
+- **PARAR** fica sempre visível: embaixo no computador e no celular em pé, no alto à direita no celular deitado. Continua acessível com uma janela aberta.
+- **Piso** escolhe a marcha pelo chão: Piso firme, Tapete, Calçada, Piso liso e Terra. Tocar em **Marcha Normal** volta à principal. As outras ficam em **Marchas em teste**.
+- **Seu robô** mostra a saúde em palavras. O número técnico de sinal e resposta aparece ao passar o mouse no selo da câmera.
+- As fontes vêm do próprio hub; a tela é igual sem internet.
+- O layout fica em `public/panel-layout.css`, carregado por último.
 
 ## Onde encontrar
 - **Controle:** câmera e condução; **Tela cheia** abre o painel completo.
