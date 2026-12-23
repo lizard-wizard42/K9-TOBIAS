@@ -7,4 +7,6 @@ for t in anim_scratch_test anim_beg_test anim_laugh_test anim_personality_test; 
 done
 echo "== audio_test"
 g++ -std=c++17 -Wall -Wextra -I stubs -I ../src audio_test.cpp -o "$out/audio_test" && "$out/audio_test" || r=1
+echo "== stream_send_test"
+g++ -std=c++17 -Wall -Wextra stream_send_test.cpp -pthread -o "$out/stream_send_test" && "$out/stream_send_test" || r=1
 rm -rf "$out"; exit $r
