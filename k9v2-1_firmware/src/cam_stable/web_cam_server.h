@@ -11,10 +11,12 @@
 #include "esp_camera.h"
 #include "esp_wifi.h"
 #include "esp_timer.h"
+#include "esp_ota_ops.h"
 #include <new>
 #include <sys/socket.h>
 #include <errno.h>
 #include "radio_diag_config.h"
+#include "stream_send.h"
 #include "freertos/semphr.h"
 
 #include "k9_log.h"
@@ -52,6 +54,15 @@
 #ifndef K9_OTA_PASS
 #error "K9_OTA_PASS is not set. Copy src/secrets.example.h to src/secrets.h and set your own passwords."
 #endif
+
+#define K9_CAM_REVISION 15
+
+// Video send limits. The hub gives up on a camera after 8 s without a frame, so stay below that.
+#define STREAM_STALL_US        3000000   // one viewer: longest pause without a byte accepted
+#define STREAM_STALL_SHARED_US 1000000   // several viewers: do not freeze the others for long
+#define STREAM_FRAME_US        5000000   // longest time for one whole frame
+#define CAM_FAILS_TO_RESTART   2         // failed grabs in a row (4 s each) before restarting the sensor
+#define CAM_RETRY_MS           30000UL   // sensor absent or failed: try again at this interval
 
 // AI-Thinker ESP32-CAM Pinout
 #define CAM_PIN_PWDN    32
@@ -157,6 +168,9 @@ static void updateFlash() {
 static int camPreset = 0;   // default: Rapida (the profile that stayed stable on the bench)
 static bool isOv3660 = false;
 static bool fieldMode = false;
+static bool fieldAuto = false;           // access point opened by itself (home Wi-Fi missing), not by the user
+static volatile bool otaActive = false;  // network flashing in progress: video and light stay off
+static camera_status_t sensorStatus;     // copy for /status, so it never touches a sensor being restarted
 
 static void applyCamPreset(int p) {
   static const framesize_t FS_2640[CAM_PRESETS] = { K9_CAM_FRAME_SIZE, K9_CAM_FRAME_SIZE, K9_CAM_FRAME_SIZE };
@@ -170,6 +184,7 @@ static void applyCamPreset(int p) {
     isOv3660 = (s->id.PID == OV3660_PID);
     s->set_framesize(s, isOv3660 ? FS_3660[p] : FS_2640[p]);
     s->set_quality(s, isOv3660 ? Q_3660[p] : Q_2640[p]);
+    sensorStatus = s->status;
   }
   camPreset = p;
 }
@@ -177,7 +192,7 @@ static void applyCamPreset(int p) {
 static WebServer server(80);
 static WiFiUDP udp;
 static Preferences k9Prefs;
-static bool camInitialized = false;
+static volatile bool camInitialized = false;
 static int cameraInitCore = -1, setupCore = -1;
 extern int k9CameraDriverCore;
 static SemaphoreHandle_t cameraInitDone = nullptr;
@@ -190,7 +205,9 @@ struct CameraDiag {
   uint32_t fbGetUs = 0, sendUs = 0, bytes = 0, completed = 0, failures = 0;
   uint32_t updatedMs = 0;
   uint32_t streamGetUs = 0, streamSendUs = 0, streamMaxSendUs = 0;
-  uint32_t streamFrames = 0, streamDrops = 0;
+  uint32_t streamFrames = 0, streamDrops = 0, streamSlow = 0;
+  uint32_t viewers = 0, grabFails = 0, camRestarts = 0;
+  int lastDrop = SEND_OK;
   bool busy = false;
 };
 static CameraDiag cameraDiag;
@@ -579,6 +596,8 @@ static void handleRoot() {
   server.send_P(200, "text/html", HTML_INDEX);
 }
 
+static bool imageConfirmed = false;      // see confirmFirmware()
+
 static void handleStatus() {
   const int64_t started = esp_timer_get_time();
   CameraDiag d = readCameraDiag();
@@ -588,31 +607,36 @@ static void handleStatus() {
   esp_err_t psResult = esp_wifi_get_ps(&ps);
   esp_wifi_get_bandwidth(WIFI_IF_STA, &bw);
   esp_wifi_get_max_tx_power(&power);
-  sensor_t* sensor = esp_camera_sensor_get();
-  char body[1024];
+  const camera_status_t* sensor = camInitialized ? &sensorStatus : nullptr;
+  const String ip = fieldMode ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
+  char body[1536];
   snprintf(body, sizeof body,
     "{\"firmwareVersion\":\"" K9_FIRMWARE_VERSION "\",\"device\":\"K9CAM\",\"profile\":\"radio-survival-v1\",\"rssi\":%d,"
     "\"free_heap\":%u,\"free_psram\":%u,\"uptime\":%lu,\"camera_ready\":%s,"
     "\"last_fb_get_us\":%u,\"last_send_us\":%u,\"last_frame_bytes\":%u,"
     "\"capture_busy\":%s,\"completed\":%u,\"failures\":%u,\"updated_ms\":%u,"
-    "\"xclk_hz\":%u,\"jpeg_quality\":%d,\"wifi_ps\":%d,\"bandwidth_mhz\":%d,\"tx_dbm\":%.2f,\"revision\":14,\"wifi_ps_result\":%d,"
+    "\"xclk_hz\":%u,\"jpeg_quality\":%d,\"wifi_ps\":%d,\"bandwidth_mhz\":%d,\"tx_dbm\":%.2f,\"revision\":%d,\"wifi_ps_result\":%d,"
     "\"setup_core\":%d,\"camera_init_core\":%d,\"camera_driver_core\":%d,\"stream_core\":1,"
     "\"stream_fb_get_us\":%u,\"stream_send_us\":%u,\"stream_max_send_us\":%u,"
     "\"stream_frames\":%u,\"stream_drops\":%u,"
+    "\"stream_viewers\":%u,\"stream_slow_frames\":%u,\"stream_last_drop\":\"%s\","
+    "\"camera_grab_fails\":%u,\"camera_restarts\":%u,\"image_confirmed\":%s,\"field_mode\":%s,\"ip\":\"%s\",\"heap\":%u,"
     "\"sensor_framesize\":%d,\"sensor_quality\":%d,\"special_effect\":%d,"
     "\"raw_gma\":%d,\"lenc\":%d,\"sharpness\":%d,"
     "\"dcw\":%d,\"bpc\":%d,\"wpc\":%d,\"denoise\":%d,\"gainceiling\":%d}",
     WiFi.RSSI(), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram(), millis()/1000UL,
     camInitialized ? "true" : "false", d.fbGetUs, d.sendUs, d.bytes,
     d.busy ? "true" : "false", d.completed, d.failures, d.updatedMs,
-    K9_CAM_XCLK_HZ, K9_CAM_JPEG_QUALITY, (int)ps, bw == WIFI_BW_HT20 ? 20 : 40, power / 4.0, (int)psResult, setupCore, cameraInitCore, k9CameraDriverCore,
+    K9_CAM_XCLK_HZ, K9_CAM_JPEG_QUALITY, (int)ps, bw == WIFI_BW_HT20 ? 20 : 40, power / 4.0, K9_CAM_REVISION, (int)psResult, setupCore, cameraInitCore, k9CameraDriverCore,
     d.streamGetUs, d.streamSendUs, d.streamMaxSendUs, d.streamFrames, d.streamDrops,
-    sensor ? (int)sensor->status.framesize : -1, sensor ? sensor->status.quality : -1,
-    sensor ? sensor->status.special_effect : -1, sensor ? sensor->status.raw_gma : -1,
-    sensor ? sensor->status.lenc : -1, sensor ? sensor->status.sharpness : -1,
-    sensor ? sensor->status.dcw : -1, sensor ? sensor->status.bpc : -1,
-    sensor ? sensor->status.wpc : -1, sensor ? sensor->status.denoise : -1,
-    sensor ? sensor->status.gainceiling : -1);
+    d.viewers, d.streamSlow, sendResultName(d.lastDrop),
+    d.grabFails, d.camRestarts, imageConfirmed ? "true" : "false", fieldMode ? "true" : "false", ip.c_str(), (unsigned)ESP.getFreeHeap(),
+    sensor ? (int)sensor->framesize : -1, sensor ? sensor->quality : -1,
+    sensor ? sensor->special_effect : -1, sensor ? sensor->raw_gma : -1,
+    sensor ? sensor->lenc : -1, sensor ? sensor->sharpness : -1,
+    sensor ? sensor->dcw : -1, sensor ? sensor->bpc : -1,
+    sensor ? sensor->wpc : -1, sensor ? sensor->denoise : -1,
+    sensor ? sensor->gainceiling : -1);
   server.client().setNoDelay(true);
   server.sendHeader("Cache-Control", "no-store");
   // Preparation time only: excludes TCP transmission and client-side delays.
@@ -623,29 +647,37 @@ static void handleStatus() {
 // ---- log endpoints (LAN only, intentionally open) -------------------------------
 // GET /log            last 64 KB    GET /log?full=1   everything (old + current)
 // GET /log/info       sizes         GET /log/clear    wipe
+static void handleUdpPackets();
+
 static void handleLog() {
   size_t total = k9LogSize();
   size_t want  = server.hasArg("full") ? total : min(total, (size_t)65536);
   size_t skip  = total - want;
   server.setContentLength(want);
   server.send(200, "text/plain; charset=utf-8", "");
+  if (!want) return;
   WiFiClient client = server.client();
   xSemaphoreTake(k9LogMux, portMAX_DELAY);
   const char* paths[2] = { K9_LOG_OLD, K9_LOG_PATH };
-  uint8_t buf[512];
-  for (int i = 0; i < 2; i++) {
+  uint8_t buf[1024];
+  bool ok = true;
+  SendBudget budget = makeSendBudget(3000000, 30000000);
+  for (int i = 0; i < 2 && ok && want; i++) {
     File f = LittleFS.open(paths[i]);
     if (!f) continue;
     size_t sz = f.size();
     if (skip >= sz) { skip -= sz; f.close(); continue; }
     if (skip) { f.seek(skip); skip = 0; }
-    while (f.available() && client.connected()) {
-      size_t n = f.read(buf, sizeof buf);
-      if (!n || client.write(buf, n) != n) break;
+    while (want && f.available()) {                 // never more than the announced length
+      size_t n = f.read(buf, min(want, sizeof buf));
+      if (!n || sendWithBudget(client.fd(), buf, n, budget) != SEND_OK) { ok = false; break; }
+      want -= n;
+      handleUdpPackets();                           // keep answering the hub, or it marks the camera offline
     }
     f.close();
   }
   xSemaphoreGive(k9LogMux);
+  if (!ok || want) client.stop();                   // incomplete: do not leave the browser waiting
 }
 
 static void handleLogInfo() {
@@ -696,7 +728,7 @@ static void handleWifiConfig() {
   ESP.restart();
 }
 
-inline void enterFieldApMode();
+inline void enterFieldApMode(bool automatic = false);
 
 static String dispatchCommand(const String& c, float fArg = 0.0f, float tArg = 0.0f, int legArg = 0, int deltaArg = 0) {
   if (c != "drive") k9Logf("cmd %s leg=%d d=%d", c.c_str(), legArg, deltaArg);   // drive is logged in the stat line
@@ -707,7 +739,10 @@ static String dispatchCommand(const String& c, float fArg = 0.0f, float tArg = 0
     setStrobe(deltaArg);
     return "STROBE " + String(strobeHz);
   } else if (c == "camq") {                        // image preset 0..2 (UDP "Q n", /cmd?c=camq&v=n)
-    if (camInitialized) applyCamPreset(deltaArg);
+    if (camInitialized && xSemaphoreTake(cameraLock, pdMS_TO_TICKS(300)) == pdTRUE) {
+      if (camInitialized) applyCamPreset(deltaArg);
+      xSemaphoreGive(cameraLock);
+    }
     return "CAM " + String(camPreset);
   } else if (c == "flash") {                // toggle (on at 100 %)
     setFlash(flashPercent > 0 ? 0 : 100);
@@ -850,41 +885,48 @@ static void handleUdpPackets() {
   }
 }
 
-// One deadline covers header + JPEG + trailer. Do not use WiFiClient::write:
-// Arduino 2.x retries select() for up to one second per iteration.
-static bool sendBeforeDeadline(int fd, const uint8_t* data, size_t len, int64_t deadline) {
-  while (len) {
-    int64_t remaining = deadline - esp_timer_get_time();
-    if (remaining <= 0) return false;
-    int sent = send(fd, data, len, MSG_DONTWAIT);
-    if (sent > 0) { data += sent; len -= sent; continue; }
-    if (sent == 0) return false;
-    if (errno == EINTR) continue;
-    if (errno != EAGAIN && errno != EWOULDBLOCK) return false;
-    remaining = deadline - esp_timer_get_time();
-    if (remaining <= 0) return false;
-    fd_set writable; FD_ZERO(&writable); FD_SET(fd, &writable);
-    timeval timeout = { (long)(remaining / 1000000), (long)(remaining % 1000000) };
-    int ready = select(fd + 1, nullptr, &writable, nullptr, &timeout);
-    if (ready < 0 && errno == EINTR) continue;
-    if (ready <= 0) return false;
-  }
-  return esp_timer_get_time() <= deadline;
-}
-
 // Task dedicada no Core 1: stream MJPEG da porta 81 para ate 3 espectadores.
 // Um unico grab da camera por ciclo e enviado a todos. Espectador novo com a fila
 // cheia derruba o MAIS ANTIGO (uma aba esquecida/travada nunca bloqueia ninguem).
 #define MAX_STREAM_CLIENTS 3
 static WiFiServer streamSrv(81);
 
+inline bool initCameraModule();
+
+// Power-cycles the sensor and reloads the driver. Runs only in the camera task, with cameraLock held.
+static void restartCamera(const char* why) {
+#ifndef K9_NO_CAM
+  k9Logf("camera restart: %s", why);
+  if (camInitialized) { camInitialized = false; esp_camera_deinit(); vTaskDelay(pdMS_TO_TICKS(200)); }
+  const bool ok = initCameraModule();
+  portENTER_CRITICAL(&diagMux); cameraDiag.camRestarts++; portEXIT_CRITICAL(&diagMux);
+  k9Logf("camera restart %s", ok ? "ok" : "FAILED");
+#endif
+}
+
 static void streamTask(void* pvParameters) {
   (void)pvParameters;
   WiFiClient clients[MAX_STREAM_CLIENTS];
   unsigned long since[MAX_STREAM_CLIENTS] = {0};
+  int grabFails = 0;
+  unsigned long lastCamTry = millis();
   streamSrv.begin();
 
   for (;;) {
+    if (otaActive) {                                     // leave CPU, radio and power to the update
+      for (int i = 0; i < MAX_STREAM_CLIENTS; i++) if (clients[i]) clients[i].stop();
+      vTaskDelay(pdMS_TO_TICKS(50));
+      continue;
+    }
+#ifndef K9_NO_CAM
+    if (!camInitialized && cameraLock && millis() - lastCamTry >= CAM_RETRY_MS) {
+      if (xSemaphoreTake(cameraLock, pdMS_TO_TICKS(100)) == pdTRUE) {
+        restartCamera("not ready");
+        xSemaphoreGive(cameraLock);
+        lastCamTry = millis();
+      }
+    }
+#endif
     WiFiClient nc = streamSrv.available();
     if (nc) {
       nc.setTimeout(1);
@@ -915,35 +957,49 @@ static void streamTask(void* pvParameters) {
       }
     }
 
-    bool any = false;
-    for (int i = 0; i < MAX_STREAM_CLIENTS; i++) if (clients[i].connected()) any = true;
-    if (!any) { vTaskDelay(pdMS_TO_TICKS(20)); continue; }
+    uint32_t viewers = 0;
+    for (int i = 0; i < MAX_STREAM_CLIENTS; i++) if (clients[i].connected()) viewers++;
+    portENTER_CRITICAL(&diagMux); cameraDiag.viewers = viewers; portEXIT_CRITICAL(&diagMux);
+    if (viewers && !camInitialized) {                    // sensor being recovered: let the viewer reconnect
+      for (int i = 0; i < MAX_STREAM_CLIENTS; i++) if (clients[i]) clients[i].stop();
+      viewers = 0;
+    }
+    if (!viewers) { vTaskDelay(pdMS_TO_TICKS(20)); continue; }
 
     if (xSemaphoreTake(cameraLock, pdMS_TO_TICKS(100)) != pdTRUE) continue;
     int64_t getStarted = esp_timer_get_time();
     camera_fb_t* fb = esp_camera_fb_get();
     uint32_t getUs = (uint32_t)(esp_timer_get_time() - getStarted);
-    if (!fb) { xSemaphoreGive(cameraLock); vTaskDelay(pdMS_TO_TICKS(10)); continue; }
+    if (!fb) {
+      portENTER_CRITICAL(&diagMux); cameraDiag.grabFails++; portEXIT_CRITICAL(&diagMux);
+      if (++grabFails >= CAM_FAILS_TO_RESTART) {
+        restartCamera("no frames");
+        grabFails = 0; lastCamTry = millis();
+      }
+      xSemaphoreGive(cameraLock); vTaskDelay(pdMS_TO_TICKS(10)); continue;
+    }
+    grabFails = 0;
     char hdr[96];
     int hn = snprintf(hdr, sizeof(hdr),
                       "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n", (unsigned)fb->len);
     const int64_t sendStarted = esp_timer_get_time();
-    const int64_t deadline = sendStarted + 150000; // global budget, even with several viewers
     uint32_t sentFrames = 0, drops = 0;
+    int lastDrop = SEND_OK;
     for (int i = 0; i < MAX_STREAM_CLIENTS; i++) {
       if (!clients[i].connected()) continue;
-      int fd = clients[i].fd();
-      bool ok = sendBeforeDeadline(fd, (const uint8_t*)hdr, hn, deadline)
-             && sendBeforeDeadline(fd, fb->buf, fb->len, deadline)
-             && sendBeforeDeadline(fd, (const uint8_t*)"\r\n", 2, deadline);
-      if (!ok) {
-        // A partially sent multipart frame cannot be skipped on this connection.
-        // Linger off: close locally without waiting for peer acknowledgements.
-        linger noLinger = {0, 0};
-        setsockopt(fd, SOL_SOCKET, SO_LINGER, &noLinger, sizeof(noLinger));
-        clients[i].stop();
-        drops++;
-      } else sentFrames++;
+      const int fd = clients[i].fd();
+      const int64_t clientStarted = esp_timer_get_time();
+      SendBudget budget = makeSendBudget(viewers > 1 ? STREAM_STALL_SHARED_US : STREAM_STALL_US, STREAM_FRAME_US, &otaActive);
+      SendResult r = sendWithBudget(fd, hdr, hn, budget);
+      if (r == SEND_OK) r = sendWithBudget(fd, fb->buf, fb->len, budget);
+      if (r == SEND_OK) r = sendWithBudget(fd, "\r\n", 2, budget);
+      if (r == SEND_OK) { sentFrames++; continue; }
+      // A partially sent multipart frame cannot be skipped on this connection.
+      const int err = errno;
+      clients[i].stop();
+      drops++; lastDrop = r;
+      k9Logf("stream drop: %s errno=%d after %lu ms, frame %u B, rssi %d", sendResultName(r), err,
+             (unsigned long)((esp_timer_get_time() - clientStarted) / 1000), (unsigned)fb->len, WiFi.RSSI());
     }
     uint32_t sendUs = (uint32_t)(esp_timer_get_time() - sendStarted);
     portENTER_CRITICAL(&diagMux);
@@ -952,6 +1008,8 @@ static void streamTask(void* pvParameters) {
     if (sendUs > cameraDiag.streamMaxSendUs) cameraDiag.streamMaxSendUs = sendUs;
     cameraDiag.streamFrames += sentFrames;
     cameraDiag.streamDrops += drops;
+    if (drops) cameraDiag.lastDrop = lastDrop;
+    if (sendUs > 150000) cameraDiag.streamSlow++;        // frames the old 150 ms limit would have cut
     portEXIT_CRITICAL(&diagMux);
     esp_camera_fb_return(fb);
     xSemaphoreGive(cameraLock);
@@ -968,12 +1026,12 @@ static void captureTask(void*) {
     WiFiClient* client = nullptr;
     if (xQueueReceive(captureJobs, &client, portMAX_DELAY) != pdTRUE) continue;
     camera_fb_t* fb = nullptr;
-    bool locked = xSemaphoreTake(cameraLock, pdMS_TO_TICKS(200)) == pdTRUE;
+    bool locked = xSemaphoreTake(cameraLock, pdMS_TO_TICKS(1000)) == pdTRUE;
     uint32_t getUs = 0, sendUs = 0, bytes = 0;
     bool ok = false;
     client->setNoDelay(true);
     client->setTimeout(2);
-    if (locked) {
+    if (locked && camInitialized && !otaActive) {
       int64_t start = esp_timer_get_time();
       fb = esp_camera_fb_get();
       getUs = (uint32_t)(esp_timer_get_time() - start);
@@ -988,9 +1046,9 @@ static void captureTask(void*) {
         "Connection: close\r\nCache-Control: no-store\r\nX-Fb-Get-Us: %u\r\n"
         "X-Frame-Age-Us: %u\r\nX-RSSI: %d\r\n\r\n", bytes, getUs, ageUs, WiFi.RSSI());
       int64_t start = esp_timer_get_time();
-      ok = client->write((const uint8_t*)header, n) == (size_t)n;
-      // One application-level write for the entire JPEG; TCP still segments it.
-      if (ok) ok = client->write(fb->buf, fb->len) == fb->len;
+      SendBudget budget = makeSendBudget(1500000, 3000000, &otaActive);   // the live video waits meanwhile
+      ok = sendWithBudget(client->fd(), header, n, budget) == SEND_OK
+        && sendWithBudget(client->fd(), fb->buf, fb->len, budget) == SEND_OK;
       sendUs = (uint32_t)(esp_timer_get_time() - start);
       esp_camera_fb_return(fb);
     } else {
@@ -1009,7 +1067,7 @@ static void captureTask(void*) {
   }
 }
 static void handleCapture() {
-  if (!camInitialized || !captureJobs || !captureSlot || xSemaphoreTake(captureSlot, 0) != pdTRUE) {
+  if (!camInitialized || otaActive || !captureJobs || !captureSlot || xSemaphoreTake(captureSlot, 0) != pdTRUE) {
     server.send(503, "text/plain", "Camera busy"); return;
   }
   WiFiClient* client = new (std::nothrow) WiFiClient(server.client());
@@ -1023,6 +1081,8 @@ static void handleCapture() {
 }
 
 inline bool initCameraModule() {
+  if (!cameraLock) cameraLock = xSemaphoreCreateMutex();   // created once: the capture task keeps using it
+  if (!cameraLock) return false;
   camera_config_t config = {};
   config.fb_location  = CAMERA_FB_IN_PSRAM;
   config.sccb_i2c_port = -1;
@@ -1053,20 +1113,19 @@ inline bool initCameraModule() {
 
   cameraInitCore = xPortGetCoreID();
   esp_err_t err = esp_camera_init(&config);
-  camInitialized = (err == ESP_OK);
-  if (camInitialized) {
-    cameraLock = xSemaphoreCreateMutex();
-    if (!cameraLock) { esp_camera_deinit(); camInitialized = false; return false; }
+  if (err == ESP_OK) {
     sensor_t* s = esp_camera_sensor_get();
     int effect = s->set_special_effect(s, 0);
     int lens = s->set_lenc(s, 1);
     int gamma = s->set_raw_gma(s, 1);
     int sharpness = s->set_sharpness(s, 1);
     applyCamPreset(camPreset);
+    camInitialized = true;                                 // only now may other tasks use the sensor
     k9Logf("camera radio-survival-v1 PID=0x%x xclk=%u quality=%d color_result=%d lenc_result=%d gamma_result=%d sharpness_result=%d", s->id.PID, K9_CAM_XCLK_HZ, K9_CAM_JPEG_QUALITY, effect, lens, gamma, sharpness);
     Serial.printf("[cam] Camera %s inicializada com sucesso!\n", isOv3660 ? "OV3660" : "OV2640");
   } else {
     Serial.printf("[cam] Falha ao iniciar camera: 0x%x\n", err);
+    k9Logf("camera init FAILED 0x%x", err);
   }
   return camInitialized;
 }
@@ -1082,8 +1141,9 @@ static void cameraServiceTask(void*) {
   streamTask(nullptr);
 }
 
-inline void enterFieldApMode() {
+inline void enterFieldApMode(bool automatic) {
   fieldMode = true;
+  fieldAuto = automatic;
   WiFi.setAutoReconnect(false);
   WiFi.disconnect(true);
   WiFi.mode(WIFI_AP);                                 // pure AP on channel 1: no background STA channel scanning
@@ -1174,7 +1234,8 @@ inline void initWebServer() {
     Serial.print(F("[wifi] Conectado na rede da casa! IP: http://"));
     Serial.println(WiFi.localIP());
   } else {
-    enterFieldApMode();
+    k9Logf("home Wi-Fi not found: emergency access point on");
+    enterFieldApMode(true);
   }
 
   // Inicia mDNS (http://k9.local) e OTA sem fio
@@ -1187,6 +1248,13 @@ inline void initWebServer() {
   if (strlen(K9_OTA_PASS) > 0) ArduinoOTA.setPassword(K9_OTA_PASS);
   ArduinoOTA.onStart([]() {
     webOnCalibrate(true); // Estaciona os servos em segurança durante gravação OTA
+    otaActive = true;     // para o vídeo e apaga a luz: sobra rádio, CPU e corrente para a gravação
+    setFlash(0);
+    k9Logf("OTA start");
+  });
+  ArduinoOTA.onError([](ota_error_t e) {
+    otaActive = false;    // gravação falhou: a versão atual continua valendo e o vídeo volta
+    k9Logf("OTA error %u", (unsigned)e);
   });
   ArduinoOTA.begin();
 
@@ -1238,6 +1306,17 @@ static void logStatus() {
     }
   }
   bool moving = fabsf(webGetDriveFwd()) > 0.05f || fabsf(webGetDriveTurn()) > 0.05f;
+#ifdef K9_CAM_ONLY
+  // Every line is a flash write, which pauses both cores: 30 s is enough here and keeps 6x more history.
+  (void)moving;
+  if (millis() - lastMs < 30000UL) return;
+  lastMs = millis();
+  CameraDiag d = readCameraDiag();
+  k9Logf("stat heap=%u min=%u rssi=%d view=%u fr=%u drop=%u slow=%u max=%ums rst=%u fl=%d",
+         (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(), up ? WiFi.RSSI() : 0, d.viewers,
+         d.streamFrames, d.streamDrops, d.streamSlow, d.streamMaxSendUs / 1000, d.camRestarts, flashPercent);
+  return;
+#endif
   if (millis() - lastMs < (moving ? 1000UL : 5000UL)) return;
   lastMs = millis();
   k9Logf("stat heap=%u min=%u rssi=%d fwd=%.2f turn=%.2f gait=%d flash=%d us=%d,%d,%d,%d",
@@ -1262,6 +1341,75 @@ static void weakSignalRescan() {
   }
 }
 
+#ifdef K9_CAM_ONLY
+// Recovers the network without a cable or a power switch.
+static void superviseWifi() {
+  static unsigned long downSince = 0, lastTry = 0, apIdleSince = 0;
+  const unsigned long now = millis();
+  if (fieldMode) {
+    // Opened by itself and nobody is using it: restart to look for the home network again
+    // (typical case: after a power cut the camera boots faster than the router).
+    if (!fieldAuto || flashPercent > 0 || WiFi.softAPgetStationNum() > 0) { apIdleSince = now; return; }
+    if (!apIdleSince) apIdleSince = now;
+    if (now - apIdleSince > 180000UL) ESP.restart();
+    return;
+  }
+  if (WiFi.status() == WL_CONNECTED) { downSince = 0; return; }
+  if (!downSince) { downSince = lastTry = now; return; }
+  if (now - lastTry > 30000UL) { lastTry = now; k9Logf("wifi still down: reconnecting"); WiFi.reconnect(); }
+  if (now - downSince > 300000UL) {
+    k9Logf("wifi down for 5 min: restarting");
+    delay(1500);                                   // let the log reach the flash
+    ESP.restart();
+  }
+}
+
+// Arduino confirms a new image at boot, before anything was tested. Postpone that: the image is confirmed only
+// after Wi-Fi and a real camera frame. Otherwise, or on any crash before that, the bootloader restores the previous one.
+extern "C" bool verifyRollbackLater() { return true; }
+
+static bool cameraProved() {
+  CameraDiag d = readCameraDiag();
+  if (d.streamFrames || d.completed) return true;
+  if (!camInitialized || xSemaphoreTake(cameraLock, pdMS_TO_TICKS(200)) != pdTRUE) return false;
+  camera_fb_t* fb = camInitialized ? esp_camera_fb_get() : nullptr;
+  const bool ok = fb && fb->len > 100;
+  if (fb) esp_camera_fb_return(fb);
+  xSemaphoreGive(cameraLock);
+  return ok;
+}
+
+static void confirmFirmware() {
+  static bool checked = false;
+  static unsigned long goodSince = 0, lastTry = 0;
+  if (imageConfirmed || otaActive) return;
+  if (!checked) {
+    checked = true;
+    esp_ota_img_states_t state;
+    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) != ESP_OK ||
+        state != ESP_OTA_IMG_PENDING_VERIFY) { imageConfirmed = true; return; }
+    k9Logf("new firmware on trial");
+  }
+  const unsigned long now = millis();
+  if (WiFi.status() == WL_CONNECTED && camInitialized) { if (!goodSince) goodSince = now; }
+  else goodSince = 0;
+  if (goodSince && now - goodSince > 30000UL && now - lastTry > 5000UL) {
+    lastTry = now;
+    if (cameraProved() && esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
+      imageConfirmed = true;
+      k9Logf("new firmware confirmed");
+      return;
+    }
+  }
+  if (now > 180000UL) {
+    k9Logf("new firmware not healthy after 3 min: restoring the previous one");
+    delay(1500);
+    esp_ota_mark_app_invalid_rollback_and_reboot();
+    imageConfirmed = true;                         // only reached when there is no previous image to restore
+  }
+}
+#endif
+
 inline void updateWebServer() {
   static unsigned long lastPsCheck = 0;
   if (millis() - lastPsCheck >= 1000UL) {
@@ -1280,6 +1428,10 @@ inline void updateWebServer() {
   logStatus();
   handleUdpPackets();
   updateFlash();
+#ifdef K9_CAM_ONLY
+  superviseWifi();
+  confirmFirmware();
+#endif
   ArduinoOTA.handle();
 }
 

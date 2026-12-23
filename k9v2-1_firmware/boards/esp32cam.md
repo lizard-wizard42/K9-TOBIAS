@@ -1,6 +1,6 @@
 # Camera — AI-Thinker ESP32-CAM
 
-Firmware **1.0.14**. Video, flashlight and strobe only. No servos on this board.
+Firmware **1.0.15**. Video, flashlight and strobe only. No servos on this board.
 
 - Build target: `esp32cam`.
 - Stable camera/network implementation: `src/cam_stable/web_cam_server.h`.
@@ -19,4 +19,4 @@ For the initial installation, use the AI-Thinker bootloader procedure with GPIO0
 
 Build output: `.pio/build/esp32cam/firmware.bin`. It is private if built with your credentials. Network update target: `esp32cam-ota`; see [OTA prerequisites](../README.md#ota-updates).
 
-After installation, check `/status` for version **1.0.14**, camera readiness, the panel's camera version, image stream and light controls. Camera and legs have independent firmware versions and update targets.
+After installation, check `/status` for version **1.0.15**, camera readiness, the panel's camera version, image stream and light controls. Camera and legs have independent firmware versions and update targets.

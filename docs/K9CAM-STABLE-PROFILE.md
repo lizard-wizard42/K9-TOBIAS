@@ -14,9 +14,17 @@
 | Affinity | Camera initialisation, the internal `cam_task` and the stream on Core 1 |
 | Radio | Sleep off after GOT_IP and checked periodically; HT20 |
 | Requested TX | `WIFI_POWER_15dBm`; the effective value depends on the driver |
-| Transport | MJPEG shared by the hub, TCP_NODELAY, 150 ms send deadline; closes the connection on a partial send |
+| Transport | MJPEG shared by the hub, TCP_NODELAY; since revision 15 a viewer is dropped after 3 s without progress (1 s with several viewers) or 5 s for one frame. Before: 150 ms per frame |
 | Lighting | LED off at start-up; manual control available |
 | Panel | Single profile, no quality selector and no "Enhance with AI" button |
+
+**Revision 15 (firmware 1.0.15, 23/12/2026):** image settings unchanged. The 150 ms send deadline was the cause of video stopping at random: one lost Wi-Fi packet was enough to close the connection. Short functional check through the hub, about -55 dBm, not a long-term guarantee:
+
+| 60 s of video | 1.0.14 | 1.0.15 |
+| --- | --- | --- |
+| Connections dropped by the camera | 4 | 0 |
+| Frames slower than 150 ms (each would have been a drop) | - | 16 |
+| Longest gap between frames | - | 451 ms |
 
 **Current evidence:** original screenshot of revision 12 and comparison with the rejected revision 11 (private maintainer archive; not part of the software repository); parameters and hashes in JSON (private maintainer archive; not part of the software repository).
 

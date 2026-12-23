@@ -59,6 +59,10 @@ cd k9_control_hub && ./restart.sh     # stops the old one, waits for the port to
 ```
 Hub log at `/tmp/k9_control_hub.log`.
 
+## Video stops until the page is refreshed
+
+Camera firmware before 1.0.15 closed the video whenever one frame took more than 150 ms to send. Update the camera (`./ota.sh cam`). On newer versions, check `stream_drops`, `stream_last_drop` and `stream_slow_frames` in the camera's `/status`, and the `stream drop:` lines in `/log`.
+
 ## Flashing (OTA) fails
 
 - The first flash of each board is over USB; OTA only afterwards.

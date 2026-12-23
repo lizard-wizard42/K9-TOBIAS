@@ -5,7 +5,7 @@ The current MK5 uses a **plain ESP32 DevKit for the legs** and a separate **AI-T
 | Target | Board | Version | Job | Guide |
 | --- | --- | --- | --- | --- |
 | `esp32dev` | ESP32 DevKit | 1.7.0-public.1 | Four MG90S servos and GPIO25 speaker | [Legs](boards/esp32dev.md) |
-| `esp32cam` | AI-Thinker ESP32-CAM | 1.0.14 | Camera, flashlight and strobe | [Camera](boards/esp32cam.md) |
+| `esp32cam` | AI-Thinker ESP32-CAM | 1.0.15 | Camera, flashlight and strobe | [Camera](boards/esp32cam.md) |
 
 ## Configure and build
 
