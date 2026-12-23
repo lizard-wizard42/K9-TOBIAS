@@ -9,4 +9,6 @@ echo "== audio_test"
 g++ -std=c++17 -Wall -Wextra -I stubs -I ../src audio_test.cpp -o "$out/audio_test" && "$out/audio_test" || r=1
 echo "== stream_send_test"
 g++ -std=c++17 -Wall -Wextra stream_send_test.cpp -pthread -o "$out/stream_send_test" && "$out/stream_send_test" || r=1
+echo "== motion_net_test"
+g++ -std=c++17 -Wall -Wextra motion_net_test.cpp -o "$out/motion_net_test" && "$out/motion_net_test" || r=1
 rm -rf "$out"; exit $r

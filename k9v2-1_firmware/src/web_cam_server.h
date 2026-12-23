@@ -13,8 +13,10 @@
 #include "esp_camera.h"
 #include <lwip/sockets.h>
 #include <errno.h>
+#include <esp_ota_ops.h>
 
 #include "k9_log.h"
+#include "motion_net_logic.h"
 
 #if __has_include("secrets.h")
 #include "secrets.h"
@@ -242,7 +244,11 @@ static volatile uint32_t streamFrames = 0, streamBytes = 0;
 static WebServer server(80);
 static WiFiUDP udp;
 static bool camInitialized = false;
-static unsigned long lastWifiCheckMs = 0;
+static bool     fieldAuto = false;        // the access point was opened by the board itself, not by the user
+static bool     otaActive = false;        // an over-the-air update is being written
+static bool     imageConfirmed = false;   // false while a new firmware is on trial (see superviseFirmware)
+static uint32_t wifiDrops = 0;            // times the home network was lost since power-up
+static uint32_t loopMaxMs = 0;            // slowest pass of loop() since the last log line: a stutter in the walk shows up here
 
 // Callbacks provided by main.cpp
 void  webOnDrive(float fwd, float turn);
@@ -256,6 +262,7 @@ float webActivityTime();
 void webOnHalt();
 #endif
 void  webOnCalibrate(bool hold);
+void  webParkForUpdate();         // glide to centre and hold, blocking (loop() is about to stop)
 void  webOnGait(int gaitIdx);
 void  webOnTestServo(int idx);
 #ifndef K9_CAM_ONLY
@@ -277,6 +284,8 @@ float webGetLegPhase(int i);
 float webGetDriveFwd();
 float webGetDriveTurn();
 bool  webGetHoldCenter();
+
+static bool robotMoving() { return fabsf(webGetDriveFwd()) > 0.05f || fabsf(webGetDriveTurn()) > 0.05f; }
 
 inline void loadNvsTrim() {
   k9Prefs.begin("k9-cal", true);
@@ -331,16 +340,19 @@ static String buildTelemetryJson() {
     webGetLegDeg(0), webGetLegDeg(1), webGetLegDeg(2), webGetLegDeg(3)
   );
   String result(buf);
-#ifdef K9_SPEAKER_GPIO
   result.remove(result.length()-1);
+  result += ",\"boot\":\""; result += k9ResetReason();
+  result += "\",\"wifiDrops\":"; result += String(wifiDrops);
+  result += ",\"imageConfirmed\":"; result += imageConfirmed ? "true" : "false";
+#ifdef K9_SPEAKER_GPIO
   result += ",\"soundMuted\":"; result += soundMuted ? "true" : "false";
   result += ",\"soundAutomatic\":"; result += soundAutomatic ? "true" : "false";
   result += ",\"soundVolume\":"; result += String(soundVolume);
   result += ",\"activity\":"; result += String(webActivity());
   result += ",\"activityTime\":"; result += String(webActivityTime(),2);
   result += ",\"soundMusic\":\""; result += soundMusic; result += "\"";
-  result += "}";
 #endif
+  result += "}";
   return result;
 }
 
@@ -632,7 +644,9 @@ static void handleStatus() {
 // ---- log endpoints (LAN only, intentionally open) -------------------------------
 // GET /log            last 64 KB    GET /log?full=1   everything (old + current)
 // GET /log/info       sizes         GET /log/clear    wipe
+static void handleUdpPackets();
 static void handleLog() {
+  if (robotMoving()) { server.send(503, "text/plain", "robot is walking: stop it and ask for the log again"); return; }
   size_t total = k9LogSize();
   size_t want  = server.hasArg("full") ? total : min(total, (size_t)65536);
   size_t skip  = total - want;
@@ -649,6 +663,8 @@ static void handleLog() {
     if (skip >= sz) { skip -= sz; f.close(); continue; }
     if (skip) { f.seek(skip); skip = 0; }
     while (f.available() && client.connected()) {
+      handleUdpPackets();                       // the download runs inside loop(): keep STOP and drive answering,
+      if (robotMoving()) break;                 // and give the legs back as soon as somebody drives
       size_t n = f.read(buf, sizeof buf);
       if (!n || client.write(buf, n) != n) break;
     }
@@ -700,13 +716,12 @@ static void handleWifiConfig() {
   k9Prefs.putString("ssid", newSsid);
   k9Prefs.putString("pass", newPass);
   k9Prefs.end();
-  k9Prefs.begin("k9-net", false); k9Prefs.clear(); k9Prefs.end();   // different network: forget the fast-reconnect cache
   server.send(200, "text/plain", "Saved Wi-Fi: " + newSsid + ". Rebooting...");
   delay(500);
   ESP.restart();
 }
 
-inline void enterFieldApMode();
+inline void enterFieldApMode(bool automatic);
 
 static String dispatchCommand(const String& c, float fArg = 0.0f, float tArg = 0.0f, int legArg = 0, int deltaArg = 0) {
 #ifdef K9_SPEAKER_GPIO
@@ -737,7 +752,7 @@ static String dispatchCommand(const String& c, float fArg = 0.0f, float tArg = 0
 #endif
   if (c != "drive") k9Logf("cmd %s leg=%d d=%d", c.c_str(), legArg, deltaArg);   // drive is logged in the stat line
   if (c == "fieldap") {
-    enterFieldApMode();
+    enterFieldApMode(false);
     return "FIELD_AP 192.168.4.1";
   } else if (c == "strobe") {               // UDP "S hz" (0 = stop), /cmd?c=strobe&v=hz
     setStrobe(deltaArg);
@@ -922,6 +937,7 @@ static void handleUdpPackets() {
   }
 }
 
+#ifndef K9_NO_CAM
 // Task dedicada no Core 0: stream MJPEG da porta 81 para ate 3 espectadores.
 // Um unico grab da camera por ciclo e enviado a todos. Espectador novo com a fila
 // cheia derruba o MAIS ANTIGO (uma aba esquecida/travada nunca bloqueia ninguem).
@@ -1030,6 +1046,8 @@ static void streamTask(void* pvParameters) {
   }
 }
 
+#endif   // K9_NO_CAM
+
 inline bool initCameraModule() {
   camPrefsLoad();
   camera_config_t config = {};
@@ -1071,8 +1089,9 @@ inline bool initCameraModule() {
   return camInitialized;
 }
 
-inline void enterFieldApMode() {
+inline void enterFieldApMode(bool automatic) {
   fieldMode = true;
+  fieldAuto = automatic;
   WiFi.setAutoReconnect(false);
   WiFi.disconnect(true);
   WiFi.mode(WIFI_AP);                                 // pure AP on channel 1: no background STA channel scanning
@@ -1080,6 +1099,45 @@ inline void enterFieldApMode() {
   WiFi.setTxPower(WIFI_POWER_17dBm);                  // stable range in field without brownout current spikes
   Serial.print(F("[wifi] Modo Campo (WIFI_AP puro Ch 1) ativo em: http://"));
   Serial.println(WiFi.softAPIP());
+}
+
+// Starts connecting to the home network and returns at once. Also used later, to leave an unused access point.
+static void connectHomeWifi() {
+  // Carrega credenciais Wi-Fi da NVS (ou usa o padrão definido em secrets.h)
+  k9Prefs.begin("k9-wifi", false);
+  String homeSsid = k9Prefs.getString("ssid", DEFAULT_HOME_SSID);
+  String homePass = k9Prefs.getString("pass", DEFAULT_HOME_PASS);
+  k9Prefs.end();
+
+  // Station-only first: an always-on soft-AP shares the single radio with the home
+  // network (channel hopping, more airtime, more current). The AP only comes up as a
+  // fallback when the home Wi-Fi is not reachable.
+  fieldMode = false;
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
+  WiFi.setAutoReconnect(true);
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);       // MESH (router + 2 nodes, same SSID): the default joins the FIRST AP found,
+  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);   // often a far one. Look at every node and join the STRONGEST.
+  // Full TX power (default 19.5 dBm). It was lowered to 11 dBm when the board sat next to the router; mounted
+  // inside the robot the link is weaker (-50..-58 dBm) and 11 dBm made the UPLINK the bottleneck (ping avg 529 ms).
+
+  Serial.printf("[wifi] Conectando ao Wi-Fi residencial \"%s\"...\n", homeSsid.c_str());
+#if defined(K9_CAM_ONLY) && defined(K9_CAM_STATIC_IP)
+  IPAddress staticIp, gateway, subnet, dns;
+  if (staticIp.fromString(K9_CAM_STATIC_IP) && gateway.fromString(K9_GATEWAY_IP) && subnet.fromString(K9_SUBNET_MASK)) {
+    dns.fromString(K9_DNS_IP);
+    WiFi.config(staticIp, gateway, subnet, dns);
+    Serial.printf("[wifi] Configurando IP Estatico da Camera: %s\n", K9_CAM_STATIC_IP);
+  }
+#elif !defined(K9_CAM_ONLY) && defined(K9_LEGS_STATIC_IP)
+  IPAddress staticIp, gateway, subnet, dns;
+  if (staticIp.fromString(K9_LEGS_STATIC_IP) && gateway.fromString(K9_GATEWAY_IP) && subnet.fromString(K9_SUBNET_MASK)) {
+    dns.fromString(K9_DNS_IP);
+    WiFi.config(staticIp, gateway, subnet, dns);
+    Serial.printf("[wifi] Configurando IP Estatico das Pernas: %s\n", K9_LEGS_STATIC_IP);
+  }
+#endif
+  WiFi.begin(homeSsid.c_str(), homePass.c_str());
 }
 
 inline void initWebServer() {
@@ -1092,89 +1150,18 @@ inline void initWebServer() {
 #endif
   initFlash();
 
-  // Carrega credenciais Wi-Fi da NVS (ou usa o padrão definido em secrets.h)
-  k9Prefs.begin("k9-wifi", false);
-  String homeSsid = k9Prefs.getString("ssid", DEFAULT_HOME_SSID);
-  String homePass = k9Prefs.getString("pass", DEFAULT_HOME_PASS);
-  k9Prefs.end();
-
-  // Station-only first: an always-on soft-AP shares the single radio with the home
-  // network (channel hopping, more airtime, more current). The AP only comes up as a
-  // fallback when the home Wi-Fi is not reachable.
   WiFi.persistent(false);
-  WiFi.mode(WIFI_STA);
-  WiFi.setSleep(false);
-  WiFi.setAutoReconnect(true);
-  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);       // MESH (router + 2 nodes, same SSID): the default joins the FIRST AP found,
-  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);   // often a far one. Look at every node and join the STRONGEST.
-  // Full TX power (default 19.5 dBm). It was lowered to 11 dBm when the board sat next to the router; mounted
-  // inside the robot the link is weaker (-50..-58 dBm) and 11 dBm made the UPLINK the bottleneck (ping avg 529 ms).
-
-  Serial.printf("[wifi] Conectando ao Wi-Fi residencial \"%s\"...\n", homeSsid.c_str());
-
-  // Reconnect fast: reuse the last IP/gateway/channel/BSSID (no scan, no DHCP exchange). If that
-  // fails within 6 s, forget it and do a normal full connect, so a changed router never locks us out.
-  k9Prefs.begin("k9-net", true);
-  uint32_t nIp = k9Prefs.getUInt("ip", 0), nGw = k9Prefs.getUInt("gw", 0), nMask = k9Prefs.getUInt("mask", 0);
-  int nCh = k9Prefs.getInt("ch", 0);
-  uint8_t nBssid[6] = {0};
-  bool haveBssid = k9Prefs.getBytes("bssid", nBssid, 6) == 6;
-  k9Prefs.end();
-  bool fast = false;   // DISABLED: pinning the saved BSSID/channel keeps the board on one (maybe far) mesh node
-  (void)nIp; (void)nGw; (void)nMask; (void)nCh; (void)haveBssid;
-
-  unsigned long t0 = millis();
-  if (fast) {
-    WiFi.config(IPAddress(nIp), IPAddress(nGw), IPAddress(nMask), IPAddress(nGw));
-    WiFi.begin(homeSsid.c_str(), homePass.c_str(), nCh, nBssid);
-    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 6000) { delay(200); Serial.print('f'); }
-    if (WiFi.status() != WL_CONNECTED) {
-      Serial.println(F("\n[wifi] reconexao rapida falhou, conexao completa (DHCP)"));
-      WiFi.disconnect();
-      WiFi.config(INADDR_NONE, INADDR_NONE, INADDR_NONE);
-      k9Prefs.begin("k9-net", false); k9Prefs.clear(); k9Prefs.end();
-      fast = false;
-    }
-  }
-  if (!fast) {
-#if defined(K9_CAM_ONLY) && defined(K9_CAM_STATIC_IP)
-    IPAddress staticIp, gateway, subnet, dns;
-    if (staticIp.fromString(K9_CAM_STATIC_IP) && gateway.fromString(K9_GATEWAY_IP) && subnet.fromString(K9_SUBNET_MASK)) {
-      dns.fromString(K9_DNS_IP);
-      WiFi.config(staticIp, gateway, subnet, dns);
-      Serial.printf("[wifi] Configurando IP Estatico da Camera: %s\n", K9_CAM_STATIC_IP);
-    }
-#elif !defined(K9_CAM_ONLY) && defined(K9_LEGS_STATIC_IP)
-    IPAddress staticIp, gateway, subnet, dns;
-    if (staticIp.fromString(K9_LEGS_STATIC_IP) && gateway.fromString(K9_GATEWAY_IP) && subnet.fromString(K9_SUBNET_MASK)) {
-      dns.fromString(K9_DNS_IP);
-      WiFi.config(staticIp, gateway, subnet, dns);
-      Serial.printf("[wifi] Configurando IP Estatico das Pernas: %s\n", K9_LEGS_STATIC_IP);
-    }
-#endif
-    WiFi.begin(homeSsid.c_str(), homePass.c_str());
-    t0 = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 6500) { delay(250); Serial.print('.'); }
-  }
+  connectHomeWifi();
+  const unsigned long t0 = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 6500) { delay(250); Serial.print('.'); }
   Serial.println();
-
-  if (WiFi.status() == WL_CONNECTED) {                 // remember how we got in, for the next boot
-    uint32_t ip = (uint32_t)WiFi.localIP(), gw = (uint32_t)WiFi.gatewayIP(), mask = (uint32_t)WiFi.subnetMask();
-    k9Prefs.begin("k9-net", false);
-    if (k9Prefs.getUInt("ip", 0) != ip) k9Prefs.putUInt("ip", ip);
-    if (k9Prefs.getUInt("gw", 0) != gw) k9Prefs.putUInt("gw", gw);
-    if (k9Prefs.getUInt("mask", 0) != mask) k9Prefs.putUInt("mask", mask);
-    if (k9Prefs.getInt("ch", 0) != WiFi.channel()) k9Prefs.putInt("ch", WiFi.channel());
-    k9Prefs.putBytes("bssid", WiFi.BSSID(), 6);
-    k9Prefs.end();
-  }
 
   if (WiFi.status() == WL_CONNECTED) {
     fieldMode = false;
     Serial.print(F("[wifi] Conectado na rede da casa! IP: http://"));
     Serial.println(WiFi.localIP());
   } else {
-    enterFieldApMode();
+    enterFieldApMode(true);
   }
 
   // Inicia mDNS (http://k9.local) e OTA sem fio
@@ -1185,11 +1172,24 @@ inline void initWebServer() {
   }
   ArduinoOTA.setHostname(K9_MDNS_HOST);
   if (strlen(K9_OTA_PASS) > 0) ArduinoOTA.setPassword(K9_OTA_PASS);
+  static bool heldBeforeOta = false;
   ArduinoOTA.onStart([]() {
+    otaActive = true;
+    k9Logf("ota start");
 #ifdef K9_SPEAKER_GPIO
     soundStop();
 #endif
-    webOnCalibrate(true); // Estaciona os servos em segurança durante gravação OTA
+    heldBeforeOta = webGetHoldCenter();
+    webParkForUpdate(); // Estaciona os servos em segurança durante gravação OTA
+  });
+  ArduinoOTA.onError([](ota_error_t e) {        // the firmware in use was not touched: give the legs back
+    otaActive = false;
+    webOnCalibrate(heldBeforeOta);
+    k9Logf("ota failed: error %d", (int)e);
+  });
+  ArduinoOTA.onEnd([]() {
+    k9Logf("ota received: restarting");
+    delay(1200);                                 // let the log reach the flash
   });
   ArduinoOTA.begin();
 
@@ -1206,13 +1206,16 @@ inline void initWebServer() {
   // Servidor UDP de Baixa Latência na Porta 4210
   udp.begin(K9_UDP_PORT);
 
+#ifndef K9_NO_CAM
   // Servidor de Vídeo na Porta 81 em Task separada (Core 0)
   xTaskCreatePinnedToCore(streamTask, "CamStream", 8192, nullptr, 1, nullptr, 0);
+#endif
 
-  Serial.printf("[net] HTTP:80 | Stream:81 | UDP:%d | OTA prontos!\n", K9_UDP_PORT);
+  Serial.printf("[net] HTTP:80 | UDP:%d | OTA prontos!\n", K9_UDP_PORT);
 }
 
-// One status line every 5 s (1 s while driving) + Wi-Fi up/down events + NTP clock.
+// One status line a minute (every 5 s while walking) + Wi-Fi up/down events + NTP clock. It used to be 5 s / 1 s, and
+// nine of every ten lines in the log were this one, pushing the interesting ones out.
 static void logStatus() {
   static unsigned long lastMs = 0;
   static bool wasUp = false, ntpSet = false;
@@ -1223,28 +1226,30 @@ static void logStatus() {
       k9Logf("wifi UP %s rssi %d", WiFi.localIP().toString().c_str(), WiFi.RSSI());
       if (!ntpSet) { configTime(K9_TZ_OFFSET_S, 0, "pool.ntp.org", "time.google.com"); ntpSet = true; }
     } else {
+      wifiDrops++;
       k9Logf("wifi DOWN");
     }
   }
-  bool moving = fabsf(webGetDriveFwd()) > 0.05f || fabsf(webGetDriveTurn()) > 0.05f;
-  if (millis() - lastMs < (moving ? 1000UL : 5000UL)) return;
-  lastMs = millis();
-  uint32_t fr = streamFrames, by = streamBytes;
+  const bool moving = robotMoving();
+  if (millis() - lastMs < (moving ? 5000UL : 60000UL)) return;
+#ifndef K9_NO_CAM
+  const float secs = (millis() - lastMs) / 1000.0f;
+  const uint32_t fr = streamFrames, by = streamBytes;
   streamFrames = 0; streamBytes = 0;
-  static unsigned long lastStatMs = 0;
-  float secs = lastStatMs ? (millis() - lastStatMs) / 1000.0f : 5.0f;
-  lastStatMs = millis();
-  k9Logf("stat heap=%u min=%u rssi=%d flash=%d cam=%d fps=%.1f kb=%.1f",
+  k9Logf("cam preset=%d flash=%d fps=%.1f kb=%.1f", camPreset, flashPercent, fr / secs, fr ? by / 1024.0f / fr : 0.0f);
+#endif
+  lastMs = millis();
+  k9Logf("stat heap=%u min=%u rssi=%d gait=%d fwd=%.2f turn=%.2f loop=%ums drops=%u",
          (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(), up ? WiFi.RSSI() : 0,
-         flashPercent, camPreset, fr / secs, fr ? by / 1024.0f / fr : 0.0f);
+         webGetGaitSel() + 1, webGetDriveFwd(), webGetDriveTurn(), (unsigned)loopMaxMs, (unsigned)wifiDrops);
+  loopMaxMs = 0;
 }
-
 
 // Mesh: the ESP32 never roams. If the signal stays weak while the robot is idle, rescan (strongest node wins).
 static void weakSignalRescan() {
   if (fieldMode) return;
   static unsigned long weakSince = 0, lastRescan = 0;
-  bool idle = fabsf(webGetDriveFwd()) < 0.05f && fabsf(webGetDriveTurn()) < 0.05f;
+  const bool idle = !robotMoving();
   if (WiFi.status() == WL_CONNECTED && WiFi.RSSI() < -78) { if (!weakSince) weakSince = millis(); }
   else weakSince = 0;
   if (weakSince && idle && millis() - weakSince > 30000UL && millis() - lastRescan > 120000UL) {
@@ -1255,13 +1260,72 @@ static void weakSignalRescan() {
   }
 }
 
+// Brings the network back without a cable, a power switch or a restart. The decisions are in motion_net_logic.h.
+static void superviseWifi() {
+  static K9NetSupervisor net;
+  static unsigned long lastMs = 0;
+  if (millis() - lastMs < 250) return;
+  lastMs = millis();
+  K9NetState s;
+  s.connected = WiFi.status() == WL_CONNECTED;
+  s.apMode = fieldMode;
+  s.apAutomatic = fieldAuto;
+  s.busy = robotMoving() || (fieldMode && WiFi.softAPgetStationNum() > 0);
+  switch (net.step(millis(), s)) {
+    case K9_NET_RECONNECT: k9Logf("wifi still down: reconnecting"); WiFi.reconnect(); break;
+    case K9_NET_OPEN_AP:   k9Logf("home wifi not found: access point open"); enterFieldApMode(true); break;
+    case K9_NET_TRY_HOME:
+      k9Logf("access point unused: looking for the home wifi");
+      WiFi.softAPdisconnect(true);
+      connectHomeWifi();
+      break;
+    default: break;
+  }
+}
+
+// Arduino confirms a new image at boot, before anything was tested. Postpone that: it is confirmed only after 30 s of
+// working network. Otherwise, or on any crash or power cut before that, the bootloader restores the previous one.
+extern "C" bool verifyRollbackLater() { return true; }
+
+static void superviseFirmware() {
+  static bool checked = false;
+  static K9FirmwareTrial trial;
+  if (imageConfirmed || otaActive) return;
+  if (!checked) {
+    checked = true;
+    esp_ota_img_states_t state;
+    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) != ESP_OK ||
+        state != ESP_OTA_IMG_PENDING_VERIFY) { imageConfirmed = true; return; }
+    k9Logf("new firmware on trial");
+  }
+  const bool networkOk = WiFi.status() == WL_CONNECTED || (fieldMode && WiFi.softAPgetStationNum() > 0);
+  switch (trial.step(millis(), networkOk, robotMoving())) {
+    case K9_TRIAL_CONFIRM:
+      if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) { imageConfirmed = true; k9Logf("new firmware confirmed"); }
+      break;
+    case K9_TRIAL_REVERT:
+      k9Logf("new firmware without network for 3 min: restoring the previous one");
+      webParkForUpdate();
+      delay(1500);
+      esp_ota_mark_app_invalid_rollback_and_reboot();
+      imageConfirmed = true;                         // only reached when there is no previous image to restore
+      break;
+    default: break;
+  }
+}
+
 inline void updateWebServer() {
+  static unsigned long lastPass = 0;
+  if (lastPass) loopMaxMs = max(loopMaxMs, (uint32_t)(millis() - lastPass));
+  lastPass = millis();
 #ifdef K9_SPEAKER_GPIO
   soundEmotionSync(webActivity(),webActivityTime(),webScratchHz());
   soundDanceSync(webDanceActive());
   soundLaughSync(webLaughTime());
   soundTask();
 #endif
+  superviseWifi();
+  superviseFirmware();
   weakSignalRescan();
   server.handleClient();
   logStatus();
